@@ -22,7 +22,8 @@ const OfflineData = {
     return new Promise((resolve, reject) => {
       this.waiting.set(symbol, resolve);
       const s = document.createElement('script');
-      s.src = 'daten/' + encodeURIComponent(symbol) + '.js';
+      s.src = 'daten/' + encodeURIComponent(symbol) + '.js'
+        + (/^https?:$/.test(location.protocol) ? '?v=' + Date.now() : '');   // sonst nimmt der Browser beim Neuladen alte Kurse
       s.onerror = () => { this.waiting.delete(symbol); reject(new Error('daten/' + symbol + '.js nicht gefunden')); };
       document.head.appendChild(s);
     });
