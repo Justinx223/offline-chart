@@ -41,17 +41,20 @@ const ICONS = {
   pause: '<path d="M8.5 6v12M15.5 6v12" stroke-width="3"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  pencil: '<path d="M14.5 5.5l4 4L9 19l-5 1 1-5z"/><path d="M13 20h7"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
   caret: '<path d="M8 4l8 8-8 8"/>',
 };
 const COLOR_PRESETS = [
+  { name: 'TradingView', c: { bg: '#808080', grid: '#7a7a7a', gridOn: true, up: '#ffffff', down: '#000000', wickUp: '#ffffff', wickDown: '#000000', e1: '#4caf50', e2: '#ffd54f', sar: '#d0d0d0' } },
   { name: 'Dunkel', c: { bg: '#131722', grid: '#1e222d', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#2962ff', e2: '#ff9800', sar: '#b2b5be' } },
   { name: 'Hell', c: { bg: '#ffffff', grid: '#f0f3fa', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#2962ff', e2: '#ff9800', sar: '#6a6d78' } },
   { name: 'Schwarz', c: { bg: '#000000', grid: '#161616', gridOn: true, up: '#00c853', down: '#ff1744', wickUp: '#00c853', wickDown: '#ff1744', e1: '#00e5ff', e2: '#ffab00', sar: '#e0e0e0' } },
   { name: 'Grau', c: { bg: '#ffffff', grid: '#eeeeee', gridOn: true, up: '#b0b0b0', down: '#262626', wickUp: '#262626', wickDown: '#262626', e1: '#16a34a', e2: '#dc2626', sar: '#2563eb' } },
   { name: 'Blau/Orange', c: { bg: '#131722', grid: '#1e2230', gridOn: true, up: '#2962ff', down: '#ff9800', wickUp: '#2962ff', wickDown: '#ff9800', e1: '#26c6da', e2: '#ec407a', sar: '#ffee58' } },
 ];
-// frühere Standardfarben: wer nichts verstellt hatte, bekommt automatisch das neue Aussehen
-const OLD_DEFAULT = { bg: '#0d1117', grid: '#1b222c', gridOn: true, up: '#26a69a', down: '#ef5350', wickUp: '#26a69a', wickDown: '#ef5350', e1: '#22c55e', e2: '#ef4444', sar: '#a3e635' };
+const LOOK = 3;      // höhere Zahl = neues Standard-Aussehen einmal für alle übernehmen
+const PHONE = matchMedia('(max-width: 700px), (max-height: 500px)');
 const TF_LABEL = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1T' };
 const SYMBOLS = { XAUUSD: ['Gold / US-Dollar', 'Au', '#c99a2e'], EURUSD: ['Euro / US-Dollar', '€', '#2962ff'], US100: ['Nasdaq 100', '100', '#0c8f7a'] };
 const RANGES = [['1T', 1, 'M5'], ['5T', 7, 'M15'], ['1M', 30, 'H1'], ['3M', 91, 'H4'], ['6M', 182, 'D1'], ['1J', 365, 'D1']];
@@ -69,16 +72,19 @@ const RP = {
     this.tools = new DrawingTools(this.chart);
     this.chart.onClick = (i, price, e) => this.chartClick(i, price, e);
     this.tools.onChange = items => store.set('draw.' + this.ds.symbol, items);
-    this.tools.onSelect = d => this.showProps(d);
+    this.tools.onSelect = d => $('btnDel').classList.toggle('show', !!d);
     this.tools.onToolChange = t => this.markTool(t);
     this.chart.onRender = () => this.updateEnd();
-    const saved = store.get('colors', {});
-    this.colors = Object.assign({}, COLOR_PRESETS[0].c, Object.keys(OLD_DEFAULT).every(k => saved[k] === OLD_DEFAULT[k]) ? {} : saved);
+    this.tools.onEdit = d => setTimeout(() => this.editDrawing(d), 40);
+    this.colors = Object.assign({}, COLOR_PRESETS[0].c, store.get('look', 0) === LOOK ? store.get('colors', {}) : {});
+    store.set('look', LOOK);
     for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', svg(el.dataset.icon));
     this.buildToolbar();
     this.bindUi();
     this.bindColors();
     this.applyColors();
+    this.place();
+    PHONE.addEventListener('change', () => { this.closePops(); this.place(); });
     this.setupOffline();
 
     this.symbols = (window.OFFLINE_INDEX || []).map(e => e.symbol);
@@ -94,7 +100,8 @@ const RP = {
     if (was) return;
     this.popBtn = btn;
     pop.classList.add('show');
-    const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    const r = btn ? btn.getBoundingClientRect() : { left: (innerWidth - w) / 2, bottom: 70 };
     const x = side ? r.right + 8 : r.left, y = side ? r.top - 6 : r.bottom + 5;
     pop.style.left = Math.max(6, Math.min(innerWidth - w - 6, x)) + 'px';
     pop.style.top = Math.max(6, Math.min(innerHeight - h - 6, y)) + 'px';
@@ -102,7 +109,7 @@ const RP = {
   closePops() { for (const p of document.querySelectorAll('.pop.show')) p.classList.remove('show'); },
 
   symbolMenu() {
-    const box = $('popSymbol');
+    const box = $('symList');
     box.innerHTML = '';
     for (const s of this.symbols) {
       const b = document.createElement('button');
@@ -111,7 +118,7 @@ const RP = {
       b.onclick = () => { this.closePops(); this.selectSymbol(s); };
       box.appendChild(b);
     }
-    this.openPop(box, $('btnSymbol'));
+    this.openPop($('popSymbol'), PHONE.matches ? $('dkSym') : $('btnSymbol'));
   },
 
   hint(m) { $('hint').textContent = m || ''; $('hint').classList.toggle('show', !!m); },
@@ -120,6 +127,8 @@ const RP = {
   updateEnd() {
     const ch = this.chart, away = !!ch.bars && ch.right < ch.last() - 1;
     if (away !== this.away) { this.away = away; $('btnEnd').classList.toggle('show', away); }
+    const undo = PHONE.matches && this.tools.undoStack.length > 0;
+    if (undo !== this.canUndo) { this.canUndo = undo; $('btnUndo').classList.toggle('show', undo); }
   },
 
   showRange(days, tf) {
@@ -132,7 +141,125 @@ const RP = {
     ch.request();
   },
 
-  status(m) { $('status').textContent = m; $('status').title = m; },
+  // quiet = nur Info, auf dem Handy nicht einblenden
+  status(m, quiet) {
+    $('status').textContent = m; $('status').title = m;
+    if (!quiet && m && PHONE.matches) { this.hint(m); clearTimeout(this.hintT); this.hintT = setTimeout(() => this.hint(''), 2600); }
+  },
+
+  // Auf dem Handy wandern einige Bedienelemente aus den Leisten in die Menüs
+  place() {
+    for (const [id, slot] of [['tfs', 'slotTf'], ['ranges', 'slotRanges'], ['dateBox', 'slotDate'], ['offline', 'slotOffline']]) {
+      const el = $(id);
+      if (!el.home) el.home = { p: el.parentElement, next: el.nextElementSibling };
+      if (PHONE.matches) $(slot).appendChild(el); else el.home.p.insertBefore(el, el.home.next);
+    }
+  },
+
+  dockLabel() { if (this.ds) $('dkSym').innerHTML = `${coin(this.ds.symbol)}<span>${this.ds.symbol}</span><small>${TF_LABEL[this.tfName]}</small>`; },
+
+  moreMenu() {
+    const box = $('moreTiles'), item = (icon, name, fn, on) => {
+      const b = document.createElement('button');
+      b.innerHTML = svg(icon) + name; b.classList.toggle('on', !!on);
+      b.onclick = () => { this.closePops(); fn(); };
+      box.appendChild(b);
+    };
+    box.innerHTML = '';
+    item('replay', this.replay ? 'Replay beenden' : 'Replay', () => $('btnReplay').click(), this.replay);
+    item('shuffle', 'Zufall', () => $('btnRandom').click());
+    item('end', 'Neueste Kerze', () => this.chart.goToEnd());
+    item('sliders', 'Aussehen', () => this.openPop($('popColors'), $('dkMore')));
+    this.openPop($('popMore'), $('dkMore'));
+  },
+
+  // alle Werkzeuge auf einen Blick (Handy)
+  drawMenu() {
+    if (this.tools.tool !== 'cursor') { this.tools.setTool('cursor'); return; }      // nochmal tippen = abbrechen
+    const box = $('popTools'), grid = document.createElement('div');
+    grid.className = 'tiles';
+    const item = (icon, name, fn, on) => {
+      const b = document.createElement('button');
+      b.innerHTML = svg(icon) + name; b.classList.toggle('on', !!on);
+      b.onclick = () => { this.closePops(); fn(); };
+      grid.appendChild(b);
+    };
+    for (const t of Object.keys(DRAW_TOOLS)) item(t, DRAW_TOOLS[t].name.replace('-Retracement', ''), () => this.tools.setTool(t));
+    item('magnet', 'Magnet', () => this.btnMag.click(), this.tools.magnet);
+    item('eye', this.tools.hidden ? 'Einblenden' : 'Ausblenden', () => this.btnEye.click(), this.tools.hidden);
+    item('trash', 'Alle löschen', () => this.btnTrash.click());
+    box.innerHTML = '';
+    box.appendChild(grid);
+    this.openPop(box, $('dkDraw'));
+  },
+
+  // Doppeltipp auf eine Zeichnung: Farbe, Text, Textfarbe, Rand, Löschen
+  editDrawing(d) {
+    const T = this.tools, box = $('popEdit');
+    let saved = false;
+    const set = (k, v) => {
+      if (!saved) { T.snapshot(); saved = true; }
+      d[k] = v;
+      if (k !== 'text' && d.type !== 'text') T.lastStyle[k] = v;
+      T.changed();
+    };
+    const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
+    const label = txt => { const l = el('div', 'lab', `<span>${txt}</span>`); box.appendChild(l); return l; };
+    const colors = (title, key, cur) => {
+      label(title);
+      const row = el('div', 'sws'), mark = v => { for (const b of row.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === v); };
+      for (const c of DRAW_COLORS) {
+        const b = el('button'); b.style.background = c; b.dataset.v = c; b.title = c;
+        b.onclick = () => { set(key, c); mark(c); };
+        row.appendChild(b);
+      }
+      const own = el('label'); own.title = 'Eigene Farbe';
+      const inp = el('input'); inp.type = 'color'; inp.value = cur;
+      inp.oninput = () => { set(key, inp.value); mark(inp.value); };
+      own.appendChild(inp); row.appendChild(own);
+      box.appendChild(row); mark(cur);
+    };
+    const seg = (title, key, opts, cur) => {
+      label(title);
+      const row = el('div', 'seg');
+      for (const [v, h] of opts) {
+        const b = el('button', v === cur ? 'on' : '', h);
+        b.onclick = () => { set(key, v); for (const x of row.children) x.classList.toggle('on', x === b); };
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    };
+    const line = (w, st) => `<i style="border-top:${w}px ${st}"></i>`;
+    const widths = [1, 2, 3, 4].map(w => [w, line(w, 'solid')]), styles = ['solid', 'dashed', 'dotted'].map(s => [s, line(2, s)]);
+    const pos = d.type === 'long' || d.type === 'short', rect = d.type === 'rect', text = d.type === 'text';
+
+    box.innerHTML = '';
+    box.appendChild(el('h3', '', DRAW_TOOLS[d.type].name));
+    if (!pos && !['fib', 'brush'].includes(d.type)) {
+      const inp = el('input'); inp.type = 'text'; inp.value = d.text || ''; inp.placeholder = 'Text eingeben'; inp.maxLength = 80;
+      inp.oninput = () => set('text', inp.value);
+      inp.onkeydown = e => { if (e.key === 'Enter') this.closePops(); };
+      box.appendChild(inp);
+      colors('Textfarbe', text ? 'color' : 'textColor', text ? d.color : d.textColor || d.color);
+    }
+    if (text) seg('Größe', 'width', [[1, 'S'], [2, 'M'], [4, 'L'], [7, 'XL']], d.width);
+    if (!pos && !text) {
+      colors(rect ? 'Farbe vom Block' : 'Farbe', 'color', d.color);
+      if (rect) {
+        const l = label('Rand'), c = el('input'); c.type = 'checkbox'; c.checked = d.border !== false; c.title = 'Rand anzeigen';
+        c.onchange = () => set('border', c.checked);
+        l.appendChild(c);
+        colors('Randfarbe', 'borderColor', d.borderColor || d.color);
+      }
+      if (d.type !== 'fib') seg(rect ? 'Randstärke' : 'Stärke', 'width', widths, d.width);
+      if (!['fib', 'brush'].includes(d.type)) seg(rect ? 'Randart' : 'Linienart', 'style', styles, d.style);
+    }
+    const acts = el('div', 'acts'), del = el('button', 'del', svg('trash') + 'Löschen'), ok = el('button', '', 'Fertig');
+    del.onclick = () => { this.closePops(); T.remove(d); };
+    ok.onclick = () => this.closePops();
+    acts.append(del, ok); box.appendChild(acts);
+    this.openPop(box, null);
+  },
 
   // ---------- Daten ----------
   async selectSymbol(sym) {
@@ -153,7 +280,7 @@ const RP = {
       for (const b of $('tfs').children) b.disabled = TIMEFRAMES[b.dataset.tf] < this.ds.baseTf;   // z. B. kein 1m, wenn nur 5m-Daten da sind
       this.setTf(TIMEFRAMES[this.tfName] < this.ds.baseTf ? 'M5' : this.tfName);
       const off = SERVER_OFFSET * 3600000;
-      this.status(`${sym}: ${fmtDate(this.ds.t[0] - off)} – ${fmtDate(this.ds.t[this.ds.n - 1] - off)} · 1 Pip = ${pip}`);
+      this.status(`${sym}: ${fmtDate(this.ds.t[0] - off)} – ${fmtDate(this.ds.t[this.ds.n - 1] - off)} · 1 Pip = ${pip}`, true);
     } catch (e) {
       this.status('Fehler: ' + e.message);
     }
@@ -164,6 +291,7 @@ const RP = {
 
   setTf(name) {
     this.tfName = name;
+    this.dockLabel();
     store.set('tf', name);
     for (const b of $('tfs').children) b.classList.toggle('on', b.dataset.tf === name);
     if (!this.cache.has(name)) this.cache.set(name, aggregate(this.ds, TIMEFRAMES[name]));
@@ -227,7 +355,7 @@ const RP = {
     $('replayBar').classList.add('show');
     this.refresh();
     this.status(this.chart.touch || matchMedia('(pointer: coarse)').matches ? 'Replay · +1 / +5 / +10 = Kerzen vorwärts · ▶ abspielen · lange drücken = Fadenkreuz'
-      : 'Replay · → nächste Kerze · Leertaste abspielen · B / S kaufen / verkaufen · C schließen · Strg+Klick Buy-Order, Alt+Klick Sell-Order am Preis');
+      : 'Replay · → nächste Kerze · Leertaste abspielen · B / S kaufen / verkaufen · C schließen · Strg+Klick Buy-Order, Alt+Klick Sell-Order am Preis', true);
   },
 
   limitFor(rt) {
@@ -379,22 +507,24 @@ const RP = {
     });
     this.markTool('cursor');
     hr();
-    const mag = add(svg('magnet'), 'Magnet: Punkte rasten an Open/High/Low/Close ein', () => {
+    const mag = this.btnMag = add(svg('magnet'), 'Magnet: Punkte rasten an Open/High/Low/Close ein', () => {
       this.tools.magnet = !this.tools.magnet; mag.classList.toggle('on', this.tools.magnet); store.set('magnet', this.tools.magnet);
     });
     this.tools.magnet = store.get('magnet', false); mag.classList.toggle('on', this.tools.magnet);
     const lock = add(svg('lock'), 'Zeichenmodus halten (Werkzeug bleibt nach dem Zeichnen aktiv)', () => {
       this.tools.keepTool = !this.tools.keepTool; lock.classList.toggle('on', this.tools.keepTool);
     });
-    const eye = add(svg('eye'), 'Zeichnungen aus-/einblenden', () => {
+    const eye = this.btnEye = add(svg('eye'), 'Zeichnungen aus-/einblenden', () => {
       this.tools.hidden = !this.tools.hidden; eye.classList.toggle('on', this.tools.hidden); this.tools.select(null);
     });
     add(svg('undo'), 'Rückgängig (Strg+Z)', () => this.tools.undo());
-    add(svg('trash'), 'Alle Zeichnungen löschen', () => { if (this.tools.items.length && confirm('Alle Zeichnungen dieses Symbols löschen?')) this.tools.clear(); });
+    this.btnTrash = add(svg('trash'), 'Alle Zeichnungen löschen', () => { if (this.tools.items.length && confirm('Alle Zeichnungen dieses Symbols löschen?')) this.tools.clear(); });
   },
 
   markTool(t) {
     this.cursorBtn.classList.toggle('on', t === 'cursor');
+    $('dkDraw').classList.toggle('on', t !== 'cursor');
+    if (!this.pickReplay) this.hint(this.chart.aimOn ? 'Schieben, dann tippen zum Setzen' : '');
     for (const g of this.toolGroups) {
       const on = g.list.includes(t);
       if (on) g.cur = t;
@@ -417,49 +547,12 @@ const RP = {
     this.openPop(box, g.btn, true);
   },
 
-  showProps(d) {
-    const box = $('props');
-    if (!d) { box.classList.remove('show'); return; }
-    box.innerHTML = '';
-    if (!['long', 'short'].includes(d.type)) {
-      for (const col of DRAW_COLORS) {
-        const b = document.createElement('button');
-        b.className = 'sw' + (d.color === col ? ' on' : '');
-        b.style.background = col; b.title = col;
-        b.onclick = () => { this.tools.setProp('color', col); this.showProps(d); };
-        box.appendChild(b);
-      }
-      const w = document.createElement('select');
-      for (const v of [1, 2, 3, 4]) w.add(new Option(d.type === 'text' ? 'Größe ' + v : v + ' px', v));
-      w.value = d.width; w.title = 'Linienstärke';
-      w.onchange = () => this.tools.setProp('width', +w.value);
-      box.appendChild(w);
-      if (!['text', 'fib', 'brush'].includes(d.type)) {
-        const st = document.createElement('select');
-        for (const [v, l] of [['solid', '———'], ['dashed', '– – –'], ['dotted', '·······']]) st.add(new Option(l, v));
-        st.value = d.style; st.title = 'Linienart';
-        st.onchange = () => this.tools.setProp('style', st.value);
-        box.appendChild(st);
-      }
-    }
-    if (d.type === 'text') {
-      const b = document.createElement('button'); b.textContent = 'Text ändern';
-      b.onclick = () => { const t = prompt('Text:', d.text); if (t != null) this.tools.setProp('text', t); };
-      box.appendChild(b);
-    }
-    const del = document.createElement('button');
-    del.innerHTML = svg('trash'); del.title = 'Löschen (Entf)';
-    del.onclick = () => this.tools.remove(d);
-    box.appendChild(del);
-    box.classList.add('show');
-  },
-
   // ---------- Bedienung ----------
   bindUi() {
     for (const name of Object.keys(TIMEFRAMES)) {
       const b = document.createElement('button');
       b.textContent = TF_LABEL[name]; b.dataset.tf = name;
-      b.onclick = () => this.ds && this.setTf(name);
+      b.onclick = () => { if (this.ds) this.setTf(name); this.closePops(); };
       $('tfs').appendChild(b);
     }
     for (const k of ['e1on', 'e2on', 'sarOn']) { $(k).checked = this.ind[k]; $(k).onchange = () => this.setInd(k, $(k).checked); }
@@ -467,7 +560,7 @@ const RP = {
     for (const [name, days, tf] of RANGES) {
       const b = document.createElement('button');
       b.textContent = name; b.title = 'Zeitraum ' + name;
-      b.onclick = () => this.showRange(days, tf);
+      b.onclick = () => { this.closePops(); this.showRange(days, tf); };
       $('ranges').appendChild(b);
     }
     $('btnSymbol').onclick = () => this.symbolMenu();
@@ -477,7 +570,7 @@ const RP = {
       const own = this.popBtn && (this.popBtn.closest('.tool') || this.popBtn);
       if (!e.target.closest('.pop') && !(own && own.contains(e.target))) this.closePops();
     }, true);
-    window.addEventListener('resize', () => this.closePops());
+    window.addEventListener('resize', () => { if (document.activeElement.tagName !== 'INPUT') this.closePops(); });
     $('gotoDate').onclick = () => { try { $('gotoDate').showPicker(); } catch { /* öffnet sich von selbst */ } };
     $('btnEnd').onclick = () => this.chart.goToEnd();
     $('gotoDate').onchange = e => {
@@ -499,8 +592,16 @@ const RP = {
     $('rpStep1').onclick = () => this.step(1);
     $('rpStep5').onclick = () => this.step(5);
     $('rpStep10').onclick = () => this.step(10);
-    $('zoomIn').onclick = () => this.chart.zoom(1.3);
-    $('zoomOut').onclick = () => this.chart.zoom(1 / 1.3);
+    $('btnDel').onclick = () => this.tools.remove(this.tools.sel);
+    $('btnUndo').onclick = () => this.tools.undo();
+    $('dkSym').onclick = () => this.symbolMenu();
+    $('dkDraw').onclick = () => this.drawMenu();
+    $('dkInd').onclick = () => this.openPop($('popInd'), $('dkInd'));
+    $('dkMore').onclick = () => this.moreMenu();
+    // Tastatur auf dem Handy: Menü darüber schieben
+    if (window.visualViewport) visualViewport.addEventListener('resize', () => {
+      document.documentElement.style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px');
+    });
     $('rpBuy').onclick = () => this.orderNow(1);
     $('rpSell').onclick = () => this.orderNow(-1);
     $('rpClose').onclick = () => this.closeNow();
@@ -549,8 +650,8 @@ const RP = {
     // Leisten und Menüs passen sich dem Chart-Hintergrund an
     const root = document.documentElement;
     root.classList.toggle('light', this.chart.th.light);
-    root.style.setProperty('--bg', c.bg);
-    document.querySelector('meta[name=theme-color]').content = c.bg;
+    document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
+    this.tools.lastStyle.color = this.chart.th.light ? '#2962ff' : '#ffffff';
     for (const el of document.querySelectorAll('[data-c]')) el.value = c[el.dataset.c];
     $('gridOn').checked = c.gridOn;
     store.set('colors', c);
@@ -608,7 +709,7 @@ const RP = {
     }
     if (neu) {
       el.textContent = 'Neue Kurse da – hier tippen';
-      el.classList.add('neu');
+      el.classList.add('neu'); $('dkMore').classList.add('dot');
       el.style.cursor = 'pointer';
       el.onclick = () => location.reload();
       return;

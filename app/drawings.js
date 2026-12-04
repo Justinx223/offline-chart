@@ -19,7 +19,7 @@ const DRAW_TOOLS = {
   measure: { n: 0, name: 'Messen', key: 'M' },
 };
 
-const DRAW_COLORS = ['#2962ff', '#f23645', '#22ab94', '#ff9800', '#e040fb', '#ffeb3b', '#ffffff', '#787b86'];
+const DRAW_COLORS = ['#2962ff', '#f23645', '#22ab94', '#ff9800', '#e040fb', '#ffeb3b', '#ffffff', '#111111'];
 const FIB_LEVELS = [
   { v: 0, c: '#787b86' }, { v: 0.236, c: '#f23645' }, { v: 0.382, c: '#ff9800' }, { v: 0.5, c: '#4caf50' },
   { v: 0.618, c: '#089981' }, { v: 0.786, c: '#00bcd4' }, { v: 1, c: '#787b86' }, { v: 1.618, c: '#2962ff' },
@@ -40,10 +40,11 @@ class DrawingTools {
     this.keepTool = false;
     this.undoStack = [];
     this.nextId = 1;
-    this.lastStyle = { color: DRAW_COLORS[0], width: 2, style: 'solid' };
+    this.lastStyle = { color: '#ffffff', width: 1, style: 'solid' };
     this.onChange = null;      // Zeichnungen geändert -> speichern
     this.onSelect = null;      // Auswahl geändert -> Eigenschaften-Leiste
     this.onToolChange = null;  // Werkzeug gewechselt -> Knöpfe
+    this.onEdit = null;        // Doppeltipp -> Einstellungen der Zeichnung
   }
 
   // ---------- Verwaltung ----------
@@ -56,7 +57,9 @@ class DrawingTools {
   setTool(t) {
     if (this.pending) this.cancelPending();
     this.tool = t;
+    this.aimMeasure = false;
     if (t !== 'cursor') this.select(null);
+    if (t === 'cursor' || t === 'brush') this.chart.endAim(); else if (!this.chart.aimOn) this.chart.startAim();
     if (this.onToolChange) this.onToolChange(t);
     this.chart.request();
   }
@@ -149,10 +152,10 @@ class DrawingTools {
         this.finish(); return true;
       }
       if (d.type === 'text') {
-        const txt = prompt('Text:', 'Notiz');
-        if (!txt) { this.items.pop(); this.undoStack.pop(); this.setTool('cursor'); return true; }
-        d.text = txt;
-        this.finish(); return true;
+        d.text = 'Text'; d.width = 2;
+        this.finish();
+        if (this.onEdit) this.onEdit(d);
+        return true;
       }
       if (DRAW_TOOLS[d.type].n === 1) { this.finish(); return true; }
       d.pts.push({ ...pt });
@@ -166,6 +169,7 @@ class DrawingTools {
       if (h) { this.snapshot(); this.drag = { kind: 'handle', d: this.sel, h, moved: false }; return true; }
     }
     const hit = this.hitTest(mx, my);
+    if (ch.touch && hit !== this.sel) return false;      // Touch: erst antippen (auswählen), dann verschieben
     if (hit) {
       this.select(hit);
       this.snapshot();
@@ -239,12 +243,37 @@ class DrawingTools {
   }
 
   dblclick(mx, my) {
-    const d = this.hitTest(mx, my);
-    if (d && d.type === 'text') {
-      const txt = prompt('Text:', d.text);
-      if (txt != null) { this.select(d); this.setProp('text', txt); }
-    }
+    const d = this.hidden || this.tool !== 'cursor' ? null : this.hitTest(mx, my);
+    if (d && this.onEdit) { this.select(d); this.onEdit(d); }
   }
+
+  tapSelect(mx, my) { if (!this.hidden && this.tool === 'cursor') this.select(this.hitTest(mx, my)); }
+
+  // Zielen mit dem Fadenkreuz (Touch)
+  aimMove(mx, my) {
+    const ch = this.chart;
+    if (this.aimMeasure) { ch.measure.i1 = ch.idxAtX(mx); ch.measure.p1 = ch.priceAtY(my); return; }
+    if (this.pending) this.move(mx, my, null, false);
+  }
+  aimTap(mx, my) {
+    const ch = this.chart;
+    if (this.tool === 'measure') {
+      if (!this.aimMeasure) {
+        ch.measure = { i0: ch.idxAtX(mx), p0: ch.priceAtY(my), i1: ch.idxAtX(mx), p1: ch.priceAtY(my) };
+        this.aimMeasure = true;
+      } else {
+        setTimeout(() => { if (!this.aimMeasure) { ch.measure = null; ch.request(); } }, 5000);
+        this.aimMeasure = false;
+        if (!this.keepTool) this.setTool('cursor');
+      }
+      return;
+    }
+    this.down(mx, my, {});
+    this.downAt = null;
+  }
+
+  // Preise, die auf der Preisachse ein Schild bekommen
+  axisTags() { return this.hidden ? [] : this.items.filter(d => d.type === 'hline' || d.type === 'hray').map(d => ({ p: d.pts[0].p, color: d.color })); }
 
   cursor(mx, my) {
     if (this.tool !== 'cursor') return 'crosshair';
@@ -368,16 +397,15 @@ class DrawingTools {
       case 'ray': case 'ext': { const [a, b] = this.extend(ps[0], ps[1], d.type === 'ext'); this.line(c, a, b); break; }
       case 'hline':
         this.line(c, { x: 0, y: ps[0].y }, { x: pw, y: ps[0].y });
-        this.tag(c, pw - 2, ps[0].y, d.pts[0].p.toFixed(dg), d.color);
         break;
       case 'hray':
         this.line(c, ps[0], { x: pw, y: ps[0].y });
-        this.tag(c, pw - 2, ps[0].y, d.pts[0].p.toFixed(dg), d.color);
         break;
       case 'vline': this.line(c, { x: ps[0].x, y: 0 }, { x: ps[0].x, y: ch.L.mainH }); break;
       case 'rect': {
         const x = Math.min(ps[0].x, ps[1].x), y = Math.min(ps[0].y, ps[1].y), w = Math.abs(ps[1].x - ps[0].x), h = Math.abs(ps[1].y - ps[0].y);
-        c.fillStyle = hexA(d.color, 0.15); c.fillRect(x, y, w, h); c.strokeRect(x, y, w, h);
+        c.fillStyle = hexA(d.color, 0.22); c.fillRect(x, y, w, h);
+        if (d.border !== false) { c.strokeStyle = d.borderColor || d.color; c.strokeRect(x, y, w, h); }
         break;
       }
       case 'channel': {
@@ -404,7 +432,7 @@ class DrawingTools {
           c.strokeStyle = L.c; c.lineWidth = 1;
           this.line(c, { x: x1, y }, { x: x2, y });
           c.fillStyle = L.c; c.font = '11px ' + FONT;
-          c.fillText(`${L.v} (${price.toFixed(dg)})`, x1 + 4, y - 3);
+          c.fillText(`${L.v} (${ch.fp(price)})`, x1 + 4, y - 3);
         }
         c.strokeStyle = hexA(d.color, 0.6); c.setLineDash([4, 4]);
         this.line(c, ps[0], ps[1]);
@@ -421,7 +449,25 @@ class DrawingTools {
         c.beginPath(); ps.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y))); c.stroke();
         break;
     }
+    if (d.text && d.type !== 'text') this.drawLabel(c, d, ps, pw);
     c.restore();
+  }
+
+  // Text an Linien (läuft mit der Linie) und mitten im Block
+  drawLabel(c, d, ps, pw) {
+    const ch = this.chart;
+    let x, y, ang = 0, up = -6;
+    if (d.type === 'hline' || d.type === 'hray') { x = d.type === 'hray' ? (Math.max(0, ps[0].x) + pw) / 2 : pw / 2; y = ps[0].y; }
+    else if (d.type === 'vline') { x = ps[0].x; y = ch.L.mainH / 2; ang = -Math.PI / 2; }
+    else if (ps.length > 1) {
+      x = (ps[0].x + ps[1].x) / 2; y = (ps[0].y + ps[1].y) / 2;
+      if (d.type === 'rect') up = 5;
+      else { ang = Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x); if (ang > Math.PI / 2) ang -= Math.PI; else if (ang < -Math.PI / 2) ang += Math.PI; }
+    } else return;
+    c.setLineDash([]); c.translate(x, y); c.rotate(ang);
+    c.textAlign = 'center'; c.font = '600 13px ' + FONT; c.fillStyle = d.textColor || d.color;
+    c.fillText(d.text, 0, up);
+    c.textAlign = 'left';
   }
 
   // Long-/Short-Position mit Ziel- und Stop-Zone, CRV und ob Ziel/Stop schon erreicht wurde
@@ -455,10 +501,10 @@ class DrawingTools {
       const w = c.measureText(txt).width + 10, x = (x1 + x2) / 2 - w / 2;
       c.fillStyle = col; c.fillRect(x, y - 9, w, 17); c.fillStyle = '#fff'; c.fillText(txt, x + 5, y + 4);
     };
-    label(`Ziel: ${(rTarget / pip).toFixed(1)} Pips (${pct(rTarget)} %) · ${tg.p.toFixed(dg)}`, yt + (dir > 0 ? -12 : 12), '#089981');
-    label(`Stop: ${(rStop / pip).toFixed(1)} Pips (${pct(rStop)} %) · ${st.p.toFixed(dg)}`, ys + (dir > 0 ? 12 : -12), '#f23645');
+    label(`Ziel: ${(rTarget / pip).toFixed(1)} Pips (${pct(rTarget)} %) · ${ch.fp(tg.p)}`, yt + (dir > 0 ? -12 : 12), '#089981');
+    label(`Stop: ${(rStop / pip).toFixed(1)} Pips (${pct(rStop)} %) · ${ch.fp(st.p)}`, ys + (dir > 0 ? 12 : -12), '#f23645');
     const rr = rStop ? (rTarget / rStop).toFixed(2) : '–';
-    label(`${dir > 0 ? 'Long' : 'Short'} ${e.p.toFixed(dg)} · CRV ${rr}` + (result ? (result === 'target' ? ' · Ziel erreicht ✓' : ' · Stop erreicht ✗') : ''), ye, result === 'target' ? '#089981' : result === 'stop' ? '#f23645' : '#434651');
+    label(`${dir > 0 ? 'Long' : 'Short'} ${ch.fp(e.p)} · CRV ${rr}` + (result ? (result === 'target' ? ' · Ziel erreicht ✓' : ' · Stop erreicht ✗') : ''), ye, result === 'target' ? '#089981' : result === 'stop' ? '#f23645' : '#434651');
   }
 }
 
