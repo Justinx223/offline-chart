@@ -30,14 +30,32 @@ const ICONS = {
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  ind: '<path d="M3 16l5-6 4 3 5-8"/><path d="M18 13v7M14.5 16.5h7"/>',
+  replay: '<path d="M11 6L4 12l7 6zM20 6l-7 6 7 6z"/>',
+  shuffle: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" stroke-width="2.4"/>',
+  sliders: '<path d="M4 7.5h8M18 7.5h2M4 16.5h2M12 16.5h8"/><circle cx="15" cy="7.5" r="2.5"/><circle cx="9" cy="16.5" r="2.5"/>',
+  minus: '<path d="M5 12h14"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  end: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6"/>',
+  play: '<path d="M7 5l11 7-11 7z" fill="currentColor"/>',
+  pause: '<path d="M8.5 6v12M15.5 6v12" stroke-width="3"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  caret: '<path d="M8 4l8 8-8 8"/>',
 };
 const COLOR_PRESETS = [
-  { name: 'Dunkel', c: { bg: '#0d1117', grid: '#1b222c', gridOn: true, up: '#26a69a', down: '#ef5350', wickUp: '#26a69a', wickDown: '#ef5350', e1: '#22c55e', e2: '#ef4444', sar: '#a3e635' } },
-  { name: 'Hell', c: { bg: '#ffffff', grid: '#f0f3fa', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#16a34a', e2: '#dc2626', sar: '#2563eb' } },
+  { name: 'Dunkel', c: { bg: '#131722', grid: '#1e222d', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#2962ff', e2: '#ff9800', sar: '#b2b5be' } },
+  { name: 'Hell', c: { bg: '#ffffff', grid: '#f0f3fa', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#2962ff', e2: '#ff9800', sar: '#6a6d78' } },
   { name: 'Schwarz', c: { bg: '#000000', grid: '#161616', gridOn: true, up: '#00c853', down: '#ff1744', wickUp: '#00c853', wickDown: '#ff1744', e1: '#00e5ff', e2: '#ffab00', sar: '#e0e0e0' } },
   { name: 'Grau', c: { bg: '#ffffff', grid: '#eeeeee', gridOn: true, up: '#b0b0b0', down: '#262626', wickUp: '#262626', wickDown: '#262626', e1: '#16a34a', e2: '#dc2626', sar: '#2563eb' } },
   { name: 'Blau/Orange', c: { bg: '#131722', grid: '#1e2230', gridOn: true, up: '#2962ff', down: '#ff9800', wickUp: '#2962ff', wickDown: '#ff9800', e1: '#26c6da', e2: '#ec407a', sar: '#ffee58' } },
 ];
+// frühere Standardfarben: wer nichts verstellt hatte, bekommt automatisch das neue Aussehen
+const OLD_DEFAULT = { bg: '#0d1117', grid: '#1b222c', gridOn: true, up: '#26a69a', down: '#ef5350', wickUp: '#26a69a', wickDown: '#ef5350', e1: '#22c55e', e2: '#ef4444', sar: '#a3e635' };
+const TF_LABEL = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1T' };
+const SYMBOLS = { XAUUSD: ['Gold / US-Dollar', 'Au', '#c99a2e'], EURUSD: ['Euro / US-Dollar', '€', '#2962ff'], US100: ['Nasdaq 100', '100', '#0c8f7a'] };
+const RANGES = [['1T', 1, 'M5'], ['5T', 7, 'M15'], ['1M', 30, 'H1'], ['3M', 91, 'H4'], ['6M', 182, 'D1'], ['1J', 365, 'D1']];
+const coin = s => { const [, k, c] = SYMBOLS[s] || ['', s[0], '#5d6b7e']; return `<span class="coin" style="background:${c}">${k}</span>`; };
 const svg = name => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
 
 const RP = {
@@ -52,23 +70,66 @@ const RP = {
     this.chart.onClick = (i, price, e) => this.chartClick(i, price, e);
     this.tools.onChange = items => store.set('draw.' + this.ds.symbol, items);
     this.tools.onSelect = d => this.showProps(d);
-    this.tools.onToolChange = t => { for (const b of $('tools').querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === t); };
-    this.colors = Object.assign({}, COLOR_PRESETS[0].c, store.get('colors', {}));
+    this.tools.onToolChange = t => this.markTool(t);
+    this.chart.onRender = () => this.updateEnd();
+    const saved = store.get('colors', {});
+    this.colors = Object.assign({}, COLOR_PRESETS[0].c, Object.keys(OLD_DEFAULT).every(k => saved[k] === OLD_DEFAULT[k]) ? {} : saved);
+    for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', svg(el.dataset.icon));
     this.buildToolbar();
     this.bindUi();
     this.bindColors();
     this.applyColors();
     this.setupOffline();
 
-    const sel = $('symbol'), idx = window.OFFLINE_INDEX || [];
-    for (const e of idx) sel.add(new Option(e.symbol, e.symbol));
-    if (!idx.length) {
-      OfflineData.sets.set('DEMO', demoDataset());
-      sel.add(new Option('DEMO (Zufallsdaten)', 'DEMO'));
-    }
+    this.symbols = (window.OFFLINE_INDEX || []).map(e => e.symbol);
+    if (!this.symbols.length) { OfflineData.sets.set('DEMO', demoDataset()); this.symbols = ['DEMO']; }
     const want = store.get('symbol', 'XAUUSD');
-    sel.value = [...sel.options].some(o => o.value === want) ? want : sel.options[0].value;
-    this.selectSymbol(sel.value);
+    this.selectSymbol(this.symbols.includes(want) ? want : this.symbols[0]);
+  },
+
+  // ---------- Menüs ----------
+  openPop(pop, btn, side) {
+    const was = pop.classList.contains('show') && this.popBtn === btn;
+    this.closePops();
+    if (was) return;
+    this.popBtn = btn;
+    pop.classList.add('show');
+    const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const x = side ? r.right + 8 : r.left, y = side ? r.top - 6 : r.bottom + 5;
+    pop.style.left = Math.max(6, Math.min(innerWidth - w - 6, x)) + 'px';
+    pop.style.top = Math.max(6, Math.min(innerHeight - h - 6, y)) + 'px';
+  },
+  closePops() { for (const p of document.querySelectorAll('.pop.show')) p.classList.remove('show'); },
+
+  symbolMenu() {
+    const box = $('popSymbol');
+    box.innerHTML = '';
+    for (const s of this.symbols) {
+      const b = document.createElement('button');
+      b.className = 'item' + (this.ds && this.ds.symbol === s ? ' on' : '');
+      b.innerHTML = `${coin(s)}<b>${s}</b><small>${(SYMBOLS[s] || [''])[0]}</small>`;
+      b.onclick = () => { this.closePops(); this.selectSymbol(s); };
+      box.appendChild(b);
+    }
+    this.openPop(box, $('btnSymbol'));
+  },
+
+  hint(m) { $('hint').textContent = m || ''; $('hint').classList.toggle('show', !!m); },
+
+  // Knopf "zur neuesten Kerze" nur zeigen, wenn sie nicht zu sehen ist
+  updateEnd() {
+    const ch = this.chart, away = !!ch.bars && ch.right < ch.last() - 1;
+    if (away !== this.away) { this.away = away; $('btnEnd').classList.toggle('show', away); }
+  },
+
+  showRange(days, tf) {
+    if (!this.ds) return;
+    this.setTf(tf);
+    const ch = this.chart, n = ch.last(), from = ch.indexAt(this.bars.t[n] - days * 86400000);
+    ch.stopMotion();
+    ch.barW = Math.max(0.3, Math.min(60, ch.plotW() / (n - from + 6)));
+    ch.right = n + 4; ch.autoY = true; ch.snapY = true;
+    ch.request();
   },
 
   status(m) { $('status').textContent = m; $('status').title = m; },
@@ -77,6 +138,7 @@ const RP = {
   async selectSymbol(sym) {
     this.stopReplay();
     $('busy').classList.add('show');
+    $('btnSymbol').innerHTML = coin(sym) + sym;
     await new Promise(r => setTimeout(r, 20));
     try {
       const full = await OfflineData.load(sym);
@@ -88,7 +150,8 @@ const RP = {
       $('rpSl').value = store.get('sl.' + sym, pip < 0.001 ? 10 : 300);
       $('rpTp').value = store.get('tp.' + sym, pip < 0.001 ? 20 : 600);
       this.tools.load(store.get('draw.' + sym, []));
-      this.setTf(this.tfName);
+      for (const b of $('tfs').children) b.disabled = TIMEFRAMES[b.dataset.tf] < this.ds.baseTf;   // z. B. kein 1m, wenn nur 5m-Daten da sind
+      this.setTf(TIMEFRAMES[this.tfName] < this.ds.baseTf ? 'M5' : this.tfName);
       const off = SERVER_OFFSET * 3600000;
       this.status(`${sym}: ${fmtDate(this.ds.t[0] - off)} – ${fmtDate(this.ds.t[this.ds.n - 1] - off)} · 1 Pip = ${pip}`);
     } catch (e) {
@@ -105,10 +168,11 @@ const RP = {
     for (const b of $('tfs').children) b.classList.toggle('on', b.dataset.tf === name);
     if (!this.cache.has(name)) this.cache.set(name, aggregate(this.ds, TIMEFRAMES[name]));
     this.bars = this.cache.get(name);
-    this.chart.setData(this.bars, { digits: this.ds.digits, pip: this.pip(), offsetMs: SERVER_OFFSET * 3600000, title: `${this.ds.symbol} · ${name}` }, true);
+    this.chart.setData(this.bars, { digits: this.ds.digits, pip: this.pip(), offsetMs: SERVER_OFFSET * 3600000, title: `${this.ds.symbol} · ${TF_LABEL[name]}` }, true);
     if (this.replay) {
       this.chart.limit = this.limitFor(this.replay.rt);
       this.chart.right = this.chart.limit + 10;
+      this.chart.snapY = true;
     }
     this.refresh();
   },
@@ -141,6 +205,7 @@ const RP = {
   // So bleiben offene Trades erhalten, wenn man den Zeitrahmen wechselt.
   startReplay(i) {
     this.pickReplay = false;
+    this.hint('');
     $('btnReplay').classList.remove('on');
     i = Math.max(30, Math.min(this.bars.n - 2, i));
     const ds = this.ds;
@@ -157,7 +222,8 @@ const RP = {
     this.replay = { rt, eng, next, playing: false, timer: null };
     this.chart.limit = this.limitFor(rt);
     this.chart.right = this.chart.limit + 10;
-    this.chart.autoY = true;
+    this.chart.stopMotion(); this.chart.autoY = true; this.chart.snapY = true;
+    $('btnReplay').classList.add('on');
     $('replayBar').classList.add('show');
     this.refresh();
     this.status(this.chart.touch || matchMedia('(pointer: coarse)').matches ? 'Replay · +1 / +5 / +10 = Kerzen vorwärts · ▶ abspielen · lange drücken = Fadenkreuz'
@@ -187,7 +253,7 @@ const RP = {
       this.chart.limit = lim + 1;
     }
     const ch = this.chart, vis = ch.plotW() / ch.barW;
-    if (ch.limit > ch.right - 3) ch.right = ch.limit + Math.min(10, vis * 0.3);
+    if (ch.limit > (ch.slideTo != null ? ch.slideTo : ch.right) - 3) ch.slide(ch.limit + Math.min(10, vis * 0.3));
     this.refresh();
   },
 
@@ -196,7 +262,7 @@ const RP = {
     if (!r) return;
     if (r.playing) { this.pause(); return; }
     r.playing = true;
-    $('rpPlay').textContent = '⏸';
+    $('rpPlay').innerHTML = svg('pause');
     const tick = () => {
       if (this.replay !== r || !r.playing) return;
       this.step(1);
@@ -210,11 +276,12 @@ const RP = {
     if (!r) return;
     r.playing = false;
     clearTimeout(r.timer);
-    $('rpPlay').textContent = '▶';
+    $('rpPlay').innerHTML = svg('play');
   },
 
   stopReplay() {
     this.pickReplay = false;
+    this.hint('');
     $('btnReplay').classList.remove('on');
     if (!this.replay) return;
     this.pause();
@@ -288,16 +355,30 @@ const RP = {
       return b;
     };
     const hr = () => { const d = document.createElement('div'); d.className = 'hr'; box.appendChild(d); };
-    add(svg('cursor'), 'Cursor (Esc)', () => this.tools.setTool('cursor'), { tool: 'cursor' }).classList.add('on');
-    hr();
-    const groups = [['trend', 'ray', 'ext', 'hline', 'hray', 'vline', 'channel'], ['fib', 'rect', 'long', 'short'], ['text', 'brush', 'measure']];
-    for (const g of groups) {
-      for (const t of g) {
-        const def = DRAW_TOOLS[t];
-        add(svg(t), def.name + (def.key ? ` (Alt+${def.key})` : ''), () => this.tools.setTool(this.tools.tool === t ? 'cursor' : t), { tool: t });
+    this.cursorBtn = add(svg('cursor'), 'Cursor (Esc)', () => this.tools.setTool('cursor'));
+    // Gruppen: Antippen = zuletzt benutztes Werkzeug, kleiner Pfeil (oder nochmal antippen) = Auswahl
+    this.toolGroups = [['trend', 'ray', 'ext', 'hline', 'hray', 'vline', 'channel'], ['fib'], ['long', 'short'], ['rect', 'brush'], ['text'], ['measure']].map(list => {
+      const g = { list, cur: list[0] }, wrap = document.createElement('div');
+      wrap.className = 'tool';
+      g.btn = document.createElement('button');
+      g.btn.onclick = () => {
+        if (this.tools.tool !== g.cur) this.tools.setTool(g.cur);
+        else if (list.length > 1) this.toolMenu(g);
+        else this.tools.setTool('cursor');
+      };
+      wrap.appendChild(g.btn);
+      if (list.length > 1) {
+        const m = document.createElement('button');
+        m.className = 'more'; m.title = 'Weitere Werkzeuge'; m.innerHTML = svg('caret');
+        m.onclick = () => this.toolMenu(g);
+        g.btn.oncontextmenu = e => { e.preventDefault(); this.toolMenu(g); };
+        wrap.appendChild(m);
       }
-      hr();
-    }
+      box.appendChild(wrap);
+      return g;
+    });
+    this.markTool('cursor');
+    hr();
     const mag = add(svg('magnet'), 'Magnet: Punkte rasten an Open/High/Low/Close ein', () => {
       this.tools.magnet = !this.tools.magnet; mag.classList.toggle('on', this.tools.magnet); store.set('magnet', this.tools.magnet);
     });
@@ -310,6 +391,30 @@ const RP = {
     });
     add(svg('undo'), 'Rückgängig (Strg+Z)', () => this.tools.undo());
     add(svg('trash'), 'Alle Zeichnungen löschen', () => { if (this.tools.items.length && confirm('Alle Zeichnungen dieses Symbols löschen?')) this.tools.clear(); });
+  },
+
+  markTool(t) {
+    this.cursorBtn.classList.toggle('on', t === 'cursor');
+    for (const g of this.toolGroups) {
+      const on = g.list.includes(t);
+      if (on) g.cur = t;
+      const def = DRAW_TOOLS[g.cur];
+      g.btn.innerHTML = svg(g.cur); g.btn.title = def.name + (def.key ? ` (Alt+${def.key})` : '');
+      g.btn.classList.toggle('on', on);
+    }
+  },
+
+  toolMenu(g) {
+    const box = $('popTools');
+    box.innerHTML = '';
+    for (const t of g.list) {
+      const def = DRAW_TOOLS[t], b = document.createElement('button');
+      b.className = 'item' + (this.tools.tool === t ? ' on' : '');
+      b.innerHTML = `${svg(t)}<span>${def.name}</span>${def.key ? `<small>Alt+${def.key}</small>` : ''}`;
+      b.onclick = () => { this.closePops(); this.tools.setTool(t); };
+      box.appendChild(b);
+    }
+    this.openPop(box, g.btn, true);
   },
 
   showProps(d) {
@@ -343,7 +448,7 @@ const RP = {
       box.appendChild(b);
     }
     const del = document.createElement('button');
-    del.innerHTML = '🗑'; del.title = 'Löschen (Entf)';
+    del.innerHTML = svg('trash'); del.title = 'Löschen (Entf)';
     del.onclick = () => this.tools.remove(d);
     box.appendChild(del);
     box.classList.add('show');
@@ -353,13 +458,27 @@ const RP = {
   bindUi() {
     for (const name of Object.keys(TIMEFRAMES)) {
       const b = document.createElement('button');
-      b.textContent = name; b.dataset.tf = name;
+      b.textContent = TF_LABEL[name]; b.dataset.tf = name;
       b.onclick = () => this.ds && this.setTf(name);
       $('tfs').appendChild(b);
     }
     for (const k of ['e1on', 'e2on', 'sarOn']) { $(k).checked = this.ind[k]; $(k).onchange = () => this.setInd(k, $(k).checked); }
     for (const k of ['e1len', 'e2len']) { $(k).value = this.ind[k]; $(k).onchange = () => { const v = parseInt($(k).value); if (v > 0) this.setInd(k, v); }; }
-    $('symbol').onchange = e => this.selectSymbol(e.target.value);
+    for (const [name, days, tf] of RANGES) {
+      const b = document.createElement('button');
+      b.textContent = name; b.title = 'Zeitraum ' + name;
+      b.onclick = () => this.showRange(days, tf);
+      $('ranges').appendChild(b);
+    }
+    $('btnSymbol').onclick = () => this.symbolMenu();
+    $('btnInd').onclick = () => this.openPop($('popInd'), $('btnInd'));
+    // Antippen außerhalb schließt offene Menüs (der Knopf selbst schaltet um)
+    document.addEventListener('pointerdown', e => {
+      const own = this.popBtn && (this.popBtn.closest('.tool') || this.popBtn);
+      if (!e.target.closest('.pop') && !(own && own.contains(e.target))) this.closePops();
+    }, true);
+    window.addEventListener('resize', () => this.closePops());
+    $('gotoDate').onclick = () => { try { $('gotoDate').showPicker(); } catch { /* öffnet sich von selbst */ } };
     $('btnEnd').onclick = () => this.chart.goToEnd();
     $('gotoDate').onchange = e => {
       if (!e.target.value || !this.bars) return;
@@ -369,7 +488,7 @@ const RP = {
       if (this.replay) { this.stopReplay(); return; }
       this.pickReplay = !this.pickReplay;
       $('btnReplay').classList.toggle('on', this.pickReplay);
-      this.status(this.pickReplay ? 'Klicke im Chart auf die Kerze, ab der das Replay starten soll' : '');
+      this.hint(this.pickReplay ? 'Tippe auf die Kerze, ab der das Replay starten soll' : '');
     };
     $('btnRandom').onclick = () => {
       this.stopReplay();
@@ -401,6 +520,7 @@ const RP = {
       }
       if (k === 'Delete' || k === 'Backspace') { if (tools.sel) { e.preventDefault(); tools.remove(tools.sel); } return; }
       if (k === 'Escape') {
+        this.closePops();
         if (this.pickReplay) $('btnReplay').click();
         tools.setTool('cursor'); tools.select(null); ch.measure = null; ch.request();
         return;
@@ -412,10 +532,10 @@ const RP = {
         if (k === 's' || k === 'S') { this.orderNow(-1); return; }
         if (k === 'c' || k === 'C') { this.closeNow(); return; }
       }
-      if (k === 'ArrowLeft') { ch.right -= 100 / ch.barW; ch.clampRight(); ch.request(); }
-      else if (k === 'ArrowRight') { ch.right += 100 / ch.barW; ch.clampRight(); ch.request(); }
-      else if (k === '+' || k === '=') { ch.barW = Math.min(60, ch.barW * 1.2); ch.request(); }
-      else if (k === '-') { ch.barW = Math.max(0.3, ch.barW / 1.2); ch.request(); }
+      if (k === 'ArrowLeft') ch.slide(Math.max(5, (ch.slideTo != null ? ch.slideTo : ch.right) - 120 / ch.barW));
+      else if (k === 'ArrowRight') ch.slide(Math.min(ch.last() + 5, (ch.slideTo != null ? ch.slideTo : ch.right) + 120 / ch.barW));
+      else if (k === '+' || k === '=') ch.zoom(1.25);
+      else if (k === '-') ch.zoom(1 / 1.25);
       else if (k === 'End') ch.goToEnd();
       else if (/^[1-7]$/.test(k)) this.setTf(Object.keys(TIMEFRAMES)[+k - 1]);
     });
@@ -426,7 +546,11 @@ const RP = {
     const c = this.colors;
     this.chart.setTheme({ bg: c.bg, grid: c.grid, gridOn: c.gridOn, up: c.up, down: c.down, wickUp: c.wickUp, wickDown: c.wickDown });
     $('chartBox').style.background = c.bg;
-    $('e1dot').style.background = c.e1; $('e2dot').style.background = c.e2; $('sardot').style.background = c.sar;
+    // Leisten und Menüs passen sich dem Chart-Hintergrund an
+    const root = document.documentElement;
+    root.classList.toggle('light', this.chart.th.light);
+    root.style.setProperty('--bg', c.bg);
+    document.querySelector('meta[name=theme-color]').content = c.bg;
     for (const el of document.querySelectorAll('[data-c]')) el.value = c[el.dataset.c];
     $('gridOn').checked = c.gridOn;
     store.set('colors', c);
@@ -434,8 +558,7 @@ const RP = {
   },
 
   bindColors() {
-    $('btnColors').onclick = () => $('colorPanel').classList.toggle('show');
-    $('colorsClose').onclick = () => $('colorPanel').classList.remove('show');
+    $('btnColors').onclick = () => this.openPop($('popColors'), $('btnColors'));
     for (const el of document.querySelectorAll('[data-c]')) {
       el.addEventListener('input', () => {
         const k = el.dataset.c;
@@ -460,7 +583,7 @@ const RP = {
   async setupOffline() {
     const el = $('offline');
     if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
-    try { await navigator.serviceWorker.register('sw.js'); } catch { el.textContent = '⚠ Offline nicht möglich'; return; }
+    try { await navigator.serviceWorker.register('sw.js'); } catch { el.textContent = 'Offline nicht möglich'; return; }
     const cache = await caches.open('replay-daten');
     if (!(await cache.match('daten/index.js'))) await cache.add('daten/index.js').catch(() => null);
     // Fehlende oder veraltete Kursdateien holen. Alte Daten bleiben gespeichert, bis die neuen komplett da sind.
@@ -473,23 +596,24 @@ const RP = {
     let neu = false;
     for (let k = 0; k < todo.length; k++) {
       const { f, alt, bis } = todo[k];
-      el.textContent = (alt ? '⏳ Neue Kurse laden ' : '⏳ Offline speichern ') + `${k + 1}/${todo.length}…`;
+      el.textContent = (alt ? 'Neue Kurse laden ' : 'Offline speichern ') + `${k + 1}/${todo.length}…`;
       try {
         const resp = await fetch(f + '?neu=' + encodeURIComponent(bis));   // "neu" = am Speicher vorbei direkt aus dem Netz
         if (!resp.ok) throw new Error(resp.status);
         await cache.put(f, resp);
         if (alt) neu = true;
       } catch {
-        if (!alt) { el.textContent = '⚠ Speichern fehlgeschlagen – online neu laden'; return; }
+        if (!alt) { el.textContent = 'Speichern fehlgeschlagen – online neu laden'; return; }
       }
     }
     if (neu) {
-      el.textContent = '🔄 Neue Kurse da – hier tippen';
+      el.textContent = 'Neue Kurse da – hier tippen';
+      el.classList.add('neu');
       el.style.cursor = 'pointer';
       el.onclick = () => location.reload();
       return;
     }
-    el.textContent = '✓ Offline bereit';
+    el.textContent = 'Offline bereit';
     el.classList.add('ok');
     el.title = 'Antippen, um die Daten neu herunterzuladen (nur mit Internet)';
     el.style.cursor = 'pointer';

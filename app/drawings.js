@@ -337,7 +337,7 @@ class DrawingTools {
     for (const d of this.items) this.drawOne(c, d, d === this.sel || d === this.hover);
     if (this.sel && this.items.includes(this.sel)) for (const h of this.handles(this.sel)) {
       c.beginPath(); c.arc(h.x, h.y, this.chart.touch ? 7 : 4.5, 0, 6.283);
-      c.fillStyle = '#0d1117'; c.fill(); c.lineWidth = 1.5; c.strokeStyle = this.sel.color; c.stroke();
+      c.fillStyle = this.chart.th.bg; c.fill(); c.lineWidth = 1.5; c.strokeStyle = this.sel.color; c.stroke();
     }
   }
 
@@ -351,7 +351,7 @@ class DrawingTools {
 
   tag(c, x, y, text, color, align = 'right') {
     c.save(); c.setLineDash([]);
-    c.font = '11px system-ui';
+    c.font = '11px ' + FONT;
     const w = c.measureText(text).width + 8;
     const bx = align === 'right' ? x - w : x;
     c.fillStyle = color; c.fillRect(bx, y - 8, w, 16);
@@ -403,7 +403,7 @@ class DrawingTools {
           prevY = y;
           c.strokeStyle = L.c; c.lineWidth = 1;
           this.line(c, { x: x1, y }, { x: x2, y });
-          c.fillStyle = L.c; c.font = '11px system-ui';
+          c.fillStyle = L.c; c.font = '11px ' + FONT;
           c.fillText(`${L.v} (${price.toFixed(dg)})`, x1 + 4, y - 3);
         }
         c.strokeStyle = hexA(d.color, 0.6); c.setLineDash([4, 4]);
@@ -413,7 +413,7 @@ class DrawingTools {
       case 'long': case 'short': this.drawPosition(c, d, ps); break;
       case 'text':
         c.fillStyle = d.color;
-        c.font = `${11 + d.width * 2}px system-ui`;
+        c.font = `${11 + d.width * 2}px ${FONT}`;
         c.fillText(d.text || '', ps[0].x, ps[0].y);
         break;
       case 'brush':
@@ -450,7 +450,7 @@ class DrawingTools {
     }
     const rTarget = Math.abs(tg.p - e.p), rStop = Math.abs(e.p - st.p);
     const pct = v => (v / e.p * 100).toFixed(2);
-    c.font = '11px system-ui';
+    c.font = '11px ' + FONT;
     const label = (txt, y, col) => {
       const w = c.measureText(txt).width + 10, x = (x1 + x2) / 2 - w / 2;
       c.fillStyle = col; c.fillRect(x, y - 9, w, 17); c.fillStyle = '#fff'; c.fillText(txt, x + 5, y + 4);

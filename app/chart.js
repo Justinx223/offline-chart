@@ -2,16 +2,24 @@
 // Kerzenchart auf <canvas>: ziehen = verschieben, Mausrad = zoomen, Shift+ziehen = messen,
 // an der Preisachse ziehen = senkrecht zoomen, Doppelklick auf Preisachse = automatisch.
 
+const FONT = '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
 const COLORS = {
-  bg: '#0d1117', grid: '#1b222c', border: '#2a3340', text: '#8b96a5', textStrong: '#d6dde6', axisBg: '#0d1117',
-  up: '#26a69a', down: '#ef5350', wickUp: '#26a69a', wickDown: '#ef5350', gridOn: true, cross: '#5d6b7e', win: '#22c55e', loss: '#ef4444',
+  bg: '#131722', grid: '#1e222d', border: '#2a2e39', text: '#9aa0ad', textStrong: '#d1d4dc', axisBg: '#131722', tag: '#363a45',
+  up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', gridOn: true, cross: '#787b86', win: '#089981', loss: '#f23645',
   tpZone: 'rgba(34,197,94,0.13)', slZone: 'rgba(239,68,68,0.13)', measure: 'rgba(96,165,250,0.18)',
 };
 
 class Chart {
   constructor(canvas) {
     this.cv = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = this.base = canvas.getContext('2d', { alpha: false });
+    // Zweite Ebene für Fadenkreuz und Kurswerte: Mausbewegungen zeichnen nur diese neu, nicht alle Kerzen
+    this.cv2 = document.createElement('canvas');
+    this.cv2.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
+    canvas.after(this.cv2);
+    this.over = this.cv2.getContext('2d');
+    this.raf = 0; this.full = false; this.lastT = 0; this.dt = 16;
+    this.kin = 0; this.zoomTo = null; this.slideTo = null; this.snapY = true;
     this.bars = null;
     this.ov = { plots: [], hlines: [], bg: null, markers: [], boxes: [], trades: [], pos: null, orders: [] };
     this.barW = 8;
@@ -28,8 +36,7 @@ class Chart {
     this.title = '';
     this.onClick = null;
     this.onViewChange = null;
-    this.dirty = false;
-    this.axisW = 74; this.timeH = 24;
+    this.axisW = 74; this.timeH = 28;
     this.th = Object.assign({}, COLORS);
     this.touch = false;
     this.bindEvents();
@@ -45,7 +52,10 @@ class Chart {
     this.ov = { plots: [], hlines: [], bg: null, markers: [], boxes: [], trades: [], pos: null, orders: [] };
     if (oldT != null) this.right = this.indexAt(oldT) + 0.5;
     else this.right = this.last() + 5;
-    this.autoY = true;
+    this.stopMotion();
+    this.base.font = '12px ' + FONT;
+    this.axisW = Math.max(58, Math.ceil(this.base.measureText(bars.n ? bars.c[bars.n - 1].toFixed(this.digits) : '0').width) + 22);
+    this.autoY = true; this.snapY = true;
     this.request();
   }
 
@@ -56,11 +66,12 @@ class Chart {
     const lum = m ? (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) / 255 : 0;
     th.light = lum > 0.55;
     th.axisBg = th.bg;
-    th.text = th.light ? '#5d6673' : '#8b96a5';
-    th.textStrong = th.light ? '#131722' : '#d6dde6';
-    th.border = th.light ? '#d1d4dc' : '#2a3340';
-    th.cross = th.light ? '#9598a1' : '#5d6b7e';
-    if (!t.grid) th.grid = th.light ? '#eef0f3' : '#1b222c';
+    th.text = th.light ? '#50535e' : '#9aa0ad';
+    th.textStrong = th.light ? '#131722' : '#d1d4dc';
+    th.border = th.light ? '#e0e3eb' : '#2a2e39';
+    th.cross = th.light ? '#9598a1' : '#787b86';
+    th.tag = th.light ? '#131722' : '#363a45';
+    if (!t.grid) th.grid = th.light ? '#f0f3fa' : '#1e222d';
     this.th = th;
     this.request();
   }
@@ -77,22 +88,71 @@ class Chart {
   }
 
   goToIndex(i, zoomBars) {
-    if (zoomBars && this.plotW() > 50) this.barW =Math.max(0.3, Math.min(60, this.plotW() / zoomBars));
+    this.stopMotion();
+    if (zoomBars && this.plotW() > 50) this.barW = Math.max(0.3, Math.min(60, this.plotW() / zoomBars));
     this.right = i + this.plotW() / this.barW / 2;
-    this.autoY = true;
+    this.autoY = true; this.snapY = true;
     this.request();
   }
 
-  goToEnd() { this.right = this.last() + 5; this.autoY = true; this.request(); }
+  goToEnd() { this.autoY = true; this.slide(this.last() + 5); }
+
+  // ---------- Bewegung ----------
+  stopMotion() { this.kin = 0; this.zoomTo = null; this.slideTo = null; }
+
+  // weich zu einer Stelle gleiten; sehr weite Wege springen direkt
+  slide(right) {
+    this.kin = 0; this.zoomTo = null;
+    if (Math.abs(right - this.right) * this.barW > this.plotW() * 4) { this.right = right; this.slideTo = null; this.snapY = true; }
+    else this.slideTo = right;
+    this.request();
+  }
+
+  // weich zoomen, die Kerze unter px bleibt an ihrer Stelle
+  zoomAt(px, f) {
+    this.kin = 0; this.slideTo = null;
+    const bw = Math.max(0.3, Math.min(60, (this.zoomTo ? this.zoomTo.bw : this.barW) * f));
+    this.zoomTo = { bw, px, im: this.right - (this.plotW() - px) / this.barW };
+    this.request();
+  }
+
+  // ein Bewegungsschritt; true = es geht noch weiter
+  motion(dt) {
+    let on = false;
+    if (this.zoomTo) {
+      const z = this.zoomTo;
+      this.barW += (z.bw - this.barW) * (1 - Math.exp(-dt / 50));
+      if (Math.abs(z.bw - this.barW) < z.bw * 0.002) { this.barW = z.bw; this.zoomTo = null; } else on = true;
+      this.right = z.im + (this.plotW() - z.px) / this.barW;
+      this.clampRight();
+    }
+    if (this.slideTo != null) {
+      this.right += (this.slideTo - this.right) * (1 - Math.exp(-dt / 70));
+      if (Math.abs(this.slideTo - this.right) * this.barW < 0.3) { this.right = this.slideTo; this.slideTo = null; } else on = true;
+    }
+    if (this.kin) {
+      const want = this.right - this.kin * dt / this.barW;
+      this.right = want;
+      this.clampRight();
+      this.kin *= Math.exp(-dt / 300);
+      if (Math.abs(this.kin) < 0.02 || this.right !== want) this.kin = 0; else on = true;
+    }
+    if (on && this.onViewChange) this.onViewChange();
+    return on;
+  }
 
   // ---------- Maße ----------
   resize() {
-    const p = this.cv.parentElement, dpr = window.devicePixelRatio || 1;
+    const p = this.cv.parentElement, dpr = this.dpr = window.devicePixelRatio || 1;
     this.W = p.clientWidth; this.H = p.clientHeight;
-    this.cv.width = Math.max(1, this.W * dpr); this.cv.height = Math.max(1, this.H * dpr);
-    this.cv.style.width = this.W + 'px'; this.cv.style.height = this.H + 'px';
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.request();
+    for (const cv of [this.cv, this.cv2]) {
+      cv.width = Math.max(1, Math.round(this.W * dpr)); cv.height = Math.max(1, Math.round(this.H * dpr));
+      cv.style.width = this.W + 'px'; cv.style.height = this.H + 'px';
+    }
+    this.base.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.over.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.snapY = true;
+    this.render();      // sofort zeichnen, sonst flackert der Chart beim Ändern der Größe
   }
 
   plotW() { return this.W - this.axisW; }
@@ -129,10 +189,18 @@ class Chart {
   y(p) { const L = this.L; return L.mainTop + (this.yMax - p) / (this.yMax - this.yMin) * L.mainH; }
   priceAtY(py) { const L = this.L; return this.yMax - (py - L.mainTop) / L.mainH * (this.yMax - this.yMin); }
 
-  request() {
-    if (this.dirty) return;
-    this.dirty = true;
-    requestAnimationFrame(() => { this.dirty = false; this.render(); });
+  request() { this.full = true; this.schedule(); }
+  schedule() { if (!this.raf) this.raf = requestAnimationFrame(t => this.frame(t)); }
+
+  frame(now) {
+    this.raf = 0;
+    this.dt = this.lastT ? Math.min(50, Math.max(1, now - this.lastT)) : 16;
+    const full = this.full;
+    this.full = false;
+    const moving = this.bars ? this.motion(this.dt) : false;
+    if (full || moving) this.render(); else this.renderOver();
+    if (moving || this.yMoving) { this.full = true; this.schedule(); }
+    this.lastT = this.raf ? now : 0;
   }
 
   // ---------- Maus & Touch ----------
@@ -146,6 +214,7 @@ class Chart {
     cv.addEventListener('pointerdown', e => {
       try { cv.setPointerCapture(e.pointerId); } catch { /* z. B. synthetische Events */ }
       const { x: mx, y: my } = pos(e);
+      this.stopMotion();
       fingers.set(e.pointerId, { x: mx, y: my });
       this.touch = e.pointerType === 'touch' || e.pointerType === 'pen';
       clearTimeout(this.pressTimer);
@@ -183,7 +252,7 @@ class Chart {
         this.measure = { i0: this.idxAtX(mx), p0: this.priceAtY(my), i1: this.idxAtX(mx), p1: this.priceAtY(my) };
         this.drag = { mode: 'measure' };
       } else {
-        const d = this.drag = { mode: 'pan', x: mx, y: my, right: this.right, min: this.yMin, max: this.yMax, moved: false };
+        const d = this.drag = { mode: 'pan', x: mx, y: my, right: this.right, min: this.yMin, max: this.yMax, moved: false, trail: [] };
         if (this.touch) {
           // lange drücken ohne zu bewegen = Fadenkreuz mit Kurswerten
           this.pressTimer = setTimeout(() => {
@@ -208,13 +277,16 @@ class Chart {
         return;
       }
       if (!this.touch || (d && (d.mode === 'cross' || d.mode === 'ext'))) this.mouse = { x: mx, y: my };
-      if (this.interact) {
+      if (this.interact && (!d || d.mode === 'ext')) {
         this.interact.move(mx, my, e, !!(d && d.mode === 'ext'));
         if (!d && !this.touch) cv.style.cursor = this.interact.cursor(mx, my);
       }
       if (d && d.mode === 'pan') {
         if (Math.abs(mx - d.x) + Math.abs(my - d.y) > (this.touch ? 8 : 3)) { d.moved = true; clearTimeout(this.pressTimer); }
         if (!d.moved) return;
+        if (!this.touch) cv.style.cursor = 'grabbing';
+        d.trail.push({ t: e.timeStamp, x: mx });
+        if (d.trail.length > 12) d.trail.shift();
         this.right = d.right - (mx - d.x) / this.barW;
         this.clampRight();
         if (!this.autoY) {
@@ -228,7 +300,7 @@ class Chart {
       } else if (d && d.mode === 'measure') {
         this.measure.i1 = this.idxAtX(mx); this.measure.p1 = this.priceAtY(my);
       }
-      this.request();
+      if (d && d.mode !== 'cross') this.request(); else this.schedule();
     });
 
     const end = e => {
@@ -245,39 +317,45 @@ class Chart {
       const { x: mx, y: my } = pos(e);
       if (d && d.mode === 'cross') return;
       if (d && d.mode === 'ext') { this.interact.up(mx, my, e); if (this.touch) this.mouse = null; this.request(); return; }
+      if (d && d.mode === 'pan' && d.moved) {
+        cv.style.cursor = '';
+        // Schwung: Tempo der letzten 90 ms mitnehmen
+        const tr = d.trail.filter(q => e.timeStamp - q.t < 90);
+        if (tr.length > 1 && this.autoY) {
+          const v = (tr[tr.length - 1].x - tr[0].x) / Math.max(8, tr[tr.length - 1].t - tr[0].t);
+          if (Math.abs(v) > 0.15) this.kin = Math.max(-6, Math.min(6, v));
+        }
+        this.request();
+      }
       if (d && d.mode === 'pan' && !d.moved && this.onClick && mx < this.plotW())
         this.onClick(this.idxAtX(mx), this.priceAtY(my), e);
       if (d && d.mode === 'measure') setTimeout(() => { if (!this.drag) { this.measure = null; this.request(); } }, 4000);
     };
     cv.addEventListener('pointerup', end);
     cv.addEventListener('pointercancel', end);
-    cv.addEventListener('pointerleave', () => { if (!this.crossLock && !this.drag) { this.mouse = null; this.request(); } });
+    cv.addEventListener('pointerleave', () => { if (!this.crossLock && !this.drag) { this.mouse = null; this.schedule(); } });
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.addEventListener('wheel', e => {
       e.preventDefault();
+      if (!this.bars) return;
       const r = cv.getBoundingClientRect(), mx = Math.min(e.clientX - r.left, this.plotW());
-      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-        this.right += (e.deltaX || e.deltaY) / this.barW * 0.6;
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      if (!e.ctrlKey && Math.abs(dx) > Math.abs(dy)) {
+        this.stopMotion();
+        this.right += dx / this.barW;
+        this.clampRight();
       } else {
-        const im = this.right - (this.plotW() - mx) / this.barW;
-        const f = e.deltaY > 0 ? 1 / 1.15 : 1.15;
-        this.barW = Math.max(0.3, Math.min(60, this.barW * f));
-        this.right = im + (this.plotW() - mx) / this.barW;
+        // Strg + Rad kommt auch vom Zwei-Finger-Zoom auf dem Touchpad
+        this.zoomAt(mx, Math.exp(-Math.max(-150, Math.min(150, dy)) * (e.ctrlKey && Math.abs(dy) < 50 ? 0.01 : 0.0015)));
       }
-      this.clampRight();
       if (this.onViewChange) this.onViewChange();
       this.request();
     }, { passive: false });
   }
 
   // Zoom-Knöpfe (z. B. auf dem iPad)
-  zoom(f) {
-    const im = this.right - this.plotW() / this.barW / 2;
-    this.barW = Math.max(0.3, Math.min(60, this.barW * f));
-    this.right = im + this.plotW() / this.barW / 2;
-    this.clampRight();
-    this.request();
-  }
+  zoom(f) { this.zoomAt(this.plotW() / 2, f); }
 
   clampRight() {
     if (!this.bars) return;
@@ -287,10 +365,11 @@ class Chart {
 
   // ---------- Zeichnen ----------
   render() {
-    const c = this.ctx, W = this.W, H = this.H;
+    const c = this.ctx = this.base, W = this.W, H = this.H;
+    this.yMoving = false; this.tickCache = null;
     c.fillStyle = this.th.bg; c.fillRect(0, 0, W, H);
     if (!this.bars || !this.bars.n) {
-      c.fillStyle = this.th.text; c.font = '14px system-ui'; c.fillText('Keine Daten geladen', 20, 30);
+      c.fillStyle = this.th.text; this.over.clearRect(0, 0, W, H);
       return;
     }
     this.L = this.layout();
@@ -317,9 +396,22 @@ class Chart {
     if (L.subH) this.drawSub(i0, i1);
     this.drawPriceAxis();
     this.drawTimeAxis(i0, i1);
-    this.drawCrosshair();
-    this.drawLegend();
+    this.renderOver();
+    if (this.onRender) this.onRender();
   }
+
+  renderOver() {
+    if (!this.bars || !this.bars.n || !this.L) return;
+    this.ctx = this.over;
+    this.over.clearRect(0, 0, this.W, this.H);
+    this.drawLegend();
+    this.drawCrosshair();
+    this.ctx = this.base;
+  }
+
+  // auf echte Bildpunkte runden, damit Linien scharf bleiben
+  sn(v) { return Math.round(v * this.dpr) / this.dpr; }
+  hair() { return Math.max(1, Math.floor(this.dpr)) / this.dpr; }
 
   autoScale(i0, i1) {
     const b = this.bars;
@@ -334,8 +426,14 @@ class Chart {
     }
     if (!isFinite(lo)) { lo = 0; hi = 1; }
     if (hi - lo < this.pip) { hi += this.pip; lo -= this.pip; }
-    const pad = (hi - lo) * 0.08;
-    this.yMin = lo - pad; this.yMax = hi + pad;
+    const pad = (hi - lo) * 0.1;
+    lo -= pad; hi += pad;
+    const range = this.yMax - this.yMin;
+    if (this.snapY || !(range > 0)) { this.yMin = lo; this.yMax = hi; this.snapY = false; return; }
+    // Preisachse gleitet kurz nach, statt bei jeder neuen Kerze zu springen
+    const k = 1 - Math.exp(-this.dt / 55), tol = (hi - lo) / this.L.mainH * 0.3;
+    this.yMin += (lo - this.yMin) * k; this.yMax += (hi - this.yMax) * k;
+    if (Math.abs(lo - this.yMin) < tol && Math.abs(hi - this.yMax) < tol) { this.yMin = lo; this.yMax = hi; } else this.yMoving = true;
   }
 
   drawBg(i0, i1) {
@@ -362,19 +460,16 @@ class Chart {
   }
 
   drawGrid(i0, i1) {
-    const c = this.ctx, L = this.L, pw = this.plotW();
+    const c = this.ctx, L = this.L, pw = this.plotW(), w = this.hair();
     if (!this.th.gridOn) return;
-    c.strokeStyle = this.th.grid; c.lineWidth = 1;
+    c.fillStyle = this.th.grid;
     const step = this.niceStep(this.yMax - this.yMin, Math.max(2, L.mainH / 55));
-    c.beginPath();
-    for (let v = Math.ceil(this.yMin / step) * step; v < this.yMax; v += step) {
-      const y = Math.round(this.y(v)) + 0.5; c.moveTo(0, y); c.lineTo(pw, y);
-    }
-    for (const tk of this.timeTicks(i0, i1)) { const x = Math.round(this.x(tk.i)) + 0.5; c.moveTo(x, 0); c.lineTo(x, this.H); }
-    c.stroke();
+    for (let v = Math.ceil(this.yMin / step) * step; v < this.yMax; v += step) c.fillRect(0, this.sn(this.y(v)), pw, w);
+    for (const tk of this.timeTicks(i0, i1)) c.fillRect(this.sn(this.x(tk.i)), 0, w, this.H);
   }
 
   timeTicks(i0, i1) {
+    if (this.tickCache) return this.tickCache;
     const b = this.bars, tf = b.tf, cand = [1, 5, 15, 30, 60, 120, 240, 360, 720, 1440, 2880, 10080, 43200, 129600, 525600];
     const minutesPerPx = tf / this.barW;
     const step = cand.find(m => m / minutesPerPx >= 95) || 525600;
@@ -389,42 +484,54 @@ class Chart {
       if (prev !== null && key !== prev) ticks.push({ i, step });
       prev = key;
     }
-    return ticks;
+    return this.tickCache = ticks;
   }
 
+  // Kerzen werden in echten Bildpunkten gezeichnet. Der Abstand hängt nur vom Kerzenindex ab,
+  // deshalb flimmern die Breiten beim Verschieben nicht.
   drawCandles(i0, i1) {
-    const c = this.ctx, b = this.bars, bw = this.barW;
-    const body = Math.max(1, Math.floor(bw * 0.7));
-    for (const up of [true, false]) {
-      c.strokeStyle = bw >= 3 ? (up ? this.th.wickUp : this.th.wickDown) : (up ? this.th.up : this.th.down);
-      c.fillStyle = up ? this.th.up : this.th.down;
-      c.beginPath();
-      for (let i = i0; i <= i1; i++) {
-        if ((b.c[i] >= b.o[i]) !== up) continue;
-        const x = Math.round(this.x(i)) + 0.5;
-        c.moveTo(x, this.y(b.h[i])); c.lineTo(x, this.y(b.l[i]));
-      }
-      c.lineWidth = 1; c.stroke();
-      if (bw >= 3) {
-        for (let i = i0; i <= i1; i++) {
-          if ((b.c[i] >= b.o[i]) !== up) continue;
-          const x = Math.round(this.x(i) - body / 2);
-          const y1 = this.y(Math.max(b.o[i], b.c[i])), y2 = this.y(Math.min(b.o[i], b.c[i]));
-          c.fillRect(x, Math.round(y1), body, Math.max(1, Math.round(y2 - y1)));
-        }
-      }
+    const c = this.ctx, b = this.bars, D = this.dpr, s = this.barW * D;
+    const x0 = Math.round((this.plotW() - (this.right + 0.5) * this.barW) * D);
+    const X = i => x0 + Math.round(i * s), Y = v => Math.round(this.y(v) * D);
+    const wick = Math.min(Math.max(1, Math.floor(D)), Math.max(1, Math.floor(s)));
+    let body = Math.floor(s * (1 - 0.2 * Math.atan(Math.max(4, this.barW) - 4) / (Math.PI / 2)));
+    if (s >= 3) body = Math.min(body, Math.floor(s) - 1);
+    if ((body - wick) % 2) body--;
+    body = Math.max(wick, body);
+    const th = this.th, thin = body <= wick;
+    // weit herausgezoomt: mehrere Kerzen je Bildpunkt zu einer zusammenfassen
+    const g = s < 1 ? Math.ceil(1 / s) : 1;
+    const paths = { uw: new Path2D(), dw: new Path2D(), ub: new Path2D(), db: new Path2D() };
+    for (let i = i0 - i0 % g; i <= i1; i += g) {
+      let h = b.h[i], l = b.l[i], cl = b.c[i];
+      for (let k = i + 1; k < i + g && k <= i1; k++) { if (b.h[k] > h) h = b.h[k]; if (b.l[k] < l) l = b.l[k]; cl = b.c[k]; }
+      const up = cl >= b.o[i], x = X(i), yh = Y(h), yl = Y(l), w0 = x - (wick >> 1);
+      (up ? paths.uw : paths.dw).rect(w0, yh, wick, Math.max(1, yl - yh));
+      if (thin) continue;
+      const y1 = Y(Math.max(b.o[i], cl)), y2 = Y(Math.min(b.o[i], cl));
+      (up ? paths.ub : paths.db).rect(w0 - ((body - wick) >> 1), y1, body, Math.max(wick, y2 - y1));
     }
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = thin ? th.up : th.wickUp; c.fill(paths.uw);
+    c.fillStyle = thin ? th.down : th.wickDown; c.fill(paths.dw);
+    c.fillStyle = th.up; c.fill(paths.ub);
+    c.fillStyle = th.down; c.fill(paths.db);
+    c.restore();
   }
 
   drawPlot(p, i0, i1, Y) {
     const c = this.ctx, d = p.data;
     c.strokeStyle = c.fillStyle = p.color; c.lineWidth = p.width;
     if (p.style === 'dots') {
-      const r = Math.max(1, Math.min(2.5, this.barW / 4));
+      const r = Math.max(0.6, Math.min(2, this.barW / 4));
+      c.beginPath();
       for (let i = i0; i <= i1; i++) {
         const v = d[i]; if (v !== v) continue;
-        c.beginPath(); c.arc(this.x(i), Y(v), r, 0, 6.283); c.fill();
+        const x = this.x(i), y = Y(v);
+        if (r < 1) c.rect(x - r, y - r, 2 * r, 2 * r); else { c.moveTo(x + r, y); c.arc(x, y, r, 0, 6.283); }
       }
+      c.fill();
       return;
     }
     if (p.style === 'hist') {
@@ -436,9 +543,10 @@ class Chart {
       }
       return;
     }
-    c.beginPath();
+    c.beginPath(); c.lineJoin = 'round';
     let pen = false;
-    for (let i = i0; i <= i1; i++) {
+    const g = p.style !== 'step' && this.barW < 0.7 ? Math.ceil(0.7 / this.barW) : 1;
+    for (let i = i0 - i0 % g; i <= i1; i += g) {
       const v = d[i];
       if (v !== v) { pen = false; continue; }
       const x = this.x(i), y = Y(v);
@@ -451,10 +559,18 @@ class Chart {
   }
 
   hLine(y, color, dash, x0 = 0, x1 = this.plotW()) {
-    const c = this.ctx;
-    c.save(); c.strokeStyle = color; c.lineWidth = 1; c.setLineDash(dash || []);
-    c.beginPath(); c.moveTo(x0, Math.round(y) + 0.5); c.lineTo(x1, Math.round(y) + 0.5); c.stroke();
+    const c = this.ctx, w = this.hair(), yy = this.sn(y) + w / 2;
+    c.save(); c.strokeStyle = color; c.lineWidth = w; c.setLineDash(dash || []);
+    c.beginPath(); c.moveTo(x0, yy); c.lineTo(x1, yy); c.stroke();
     c.restore();
+  }
+
+  // Beschriftung auf der Achse
+  pill(x, y, w, h, color) {
+    const c = this.ctx;
+    c.fillStyle = color; c.beginPath();
+    if (c.roundRect) c.roundRect(x, y, w, h, 2); else c.rect(x, y, w, h);
+    c.fill();
   }
 
   drawBoxes(i0, i1) {
@@ -464,7 +580,7 @@ class Chart {
       const x1 = this.x(b.i1) - this.barW / 2, x2 = this.x(Math.min(b.i2, this.last())) + this.barW / 2;
       const y1 = this.y(b.top), y2 = this.y(b.bottom);
       c.fillStyle = b.color; c.fillRect(x1, y1, x2 - x1, y2 - y1);
-      if (b.text) { c.fillStyle = this.th.text; c.font = '11px system-ui'; c.fillText(b.text, x1 + 3, y1 - 4); }
+      if (b.text) { c.fillStyle = this.th.text; c.font = '11px ' + FONT; c.fillText(b.text, x1 + 3, y1 - 4); }
     }
   }
 
@@ -494,7 +610,7 @@ class Chart {
       this.triangle(xa, t.dir > 0 ? this.y(this.bars.l[t.entryIdx]) + 12 : this.y(this.bars.h[t.entryIdx]) - 12, t.dir > 0, t.dir > 0 ? this.th.up : this.th.down);
       c.fillStyle = col; c.beginPath(); c.arc(xb, yb, 3, 0, 6.283); c.fill();
       if (show) {
-        c.font = '10px system-ui'; c.fillStyle = col;
+        c.font = '10px ' + FONT; c.fillStyle = col;
         const txt = (t.pips >= 0 ? '+' : '') + t.pips.toFixed(1) + ' P';
         c.fillText(txt, xb + 5, yb + (t.dir > 0 === t.pnl >= 0 ? -5 : 12));
       }
@@ -511,7 +627,7 @@ class Chart {
 
   drawMarkers(i0, i1) {
     const c = this.ctx, b = this.bars, last = this.last();
-    c.font = '10px system-ui'; c.textAlign = 'center';
+    c.font = '10px ' + FONT; c.textAlign = 'center';
     for (const m of this.ov.markers) {
       if (m.i < i0 || m.i > i1 || m.i > last) continue;
       const above = m.pos !== 'below', x = this.x(m.i);
@@ -526,14 +642,14 @@ class Chart {
   drawLive() {
     const c = this.ctx, pw = this.plotW(), p = this.ov.pos;
     const tag = (y, text, color) => {
-      c.font = '11px system-ui'; const w = c.measureText(text).width + 8;
+      c.font = '11px ' + FONT; const w = c.measureText(text).width + 8;
       c.fillStyle = color; c.fillRect(pw - w - 4, y - 8, w, 16);
-      c.fillStyle = '#0d1117'; c.fillText(text, pw - w, y + 4);
+      c.fillStyle = '#fff'; c.fillText(text, pw - w, y + 4);
     };
     if (p) {
       const x0 = Math.max(0, this.x(p.entryIdx));
-      this.hLine(this.y(p.entry), '#94a3b8', [], x0);
-      tag(this.y(p.entry), (p.dir > 0 ? 'Long ' : 'Short ') + p.lots + ' @ ' + p.entry.toFixed(this.digits), '#94a3b8');
+      this.hLine(this.y(p.entry), '#5d6b7e', [], x0);
+      tag(this.y(p.entry), (p.dir > 0 ? 'Long ' : 'Short ') + p.lots + ' @ ' + p.entry.toFixed(this.digits), '#5d6b7e');
       if (p.sl != null) { this.hLine(this.y(p.sl), this.th.loss, [6, 3], x0); tag(this.y(p.sl), 'SL ' + p.sl.toFixed(this.digits), this.th.loss); }
       if (p.tp != null) { this.hLine(this.y(p.tp), this.th.win, [6, 3], x0); tag(this.y(p.tp), 'TP ' + p.tp.toFixed(this.digits), this.th.win); }
     }
@@ -552,7 +668,7 @@ class Chart {
     const d = m.p1 - m.p0, bars = m.i1 - m.i0;
     const mins = Math.abs(bars) * this.bars.tf;
     const txt = `${d >= 0 ? '+' : ''}${d.toFixed(this.digits)}  (${(d / this.pip).toFixed(1)} Pips, ${(d / m.p0 * 100).toFixed(2)} %)  ·  ${bars} Kerzen  ·  ${Math.floor(mins / 60)}h ${mins % 60}m`;
-    c.font = '12px system-ui';
+    c.font = '12px ' + FONT;
     const w = c.measureText(txt).width + 12, bx = Math.min(x1, x2), by = Math.max(y1, y2) + 6;
     c.fillStyle = '#1e3a5f'; c.fillRect(bx, by, w, 20);
     c.fillStyle = '#e2e8f0'; c.fillText(txt, bx + 6, by + 14);
@@ -577,7 +693,7 @@ class Chart {
     for (const hh of hl) this.hLine(Y(hh.value), hh.color, [4, 4]);
     for (const p of plots) this.drawPlot(p, i0, i1, Y);
     c.restore();
-    c.fillStyle = this.th.text; c.font = '11px system-ui';
+    c.fillStyle = this.th.text; c.font = '11px ' + FONT;
     const step = this.niceStep(hi - lo, Math.max(2, h / 40));
     for (let v = Math.ceil(lo / step) * step; v < hi; v += step) c.fillText(this.fmtNum(v, step), pw + 6, Y(v) + 4);
   }
@@ -585,33 +701,37 @@ class Chart {
   fmtNum(v, step) { const d = step >= 1 ? 0 : Math.min(6, Math.ceil(-Math.log10(step))); return v.toFixed(d); }
 
   drawPriceAxis() {
-    const c = this.ctx, L = this.L, pw = this.plotW();
+    const c = this.ctx, L = this.L, pw = this.plotW(), mid = pw + this.axisW / 2;
     c.fillStyle = this.th.axisBg; c.fillRect(pw, 0, this.axisW, L.mainH);
-    c.strokeStyle = this.th.border; c.beginPath(); c.moveTo(pw + 0.5, 0); c.lineTo(pw + 0.5, this.H); c.stroke();
-    c.fillStyle = this.th.text; c.font = '11px system-ui';
+    c.fillStyle = this.th.border; c.fillRect(this.sn(pw), 0, this.hair(), this.H);
+    c.fillStyle = this.th.text; c.font = '12px ' + FONT; c.textAlign = 'center';
     const step = this.niceStep(this.yMax - this.yMin, Math.max(2, L.mainH / 55));
     for (let v = Math.ceil(this.yMin / step) * step; v < this.yMax; v += step) {
-      const y = this.y(v); if (y < 8 || y > L.mainH - 4) continue;
-      c.fillText(v.toFixed(this.digits), pw + 6, y + 4);
+      const y = this.y(v); if (y < 8 || y > L.mainH - 6) continue;
+      c.fillText(v.toFixed(this.digits), mid, y + 4);
     }
     // letzter Kurs
     const li = this.last(), b = this.bars, v = b.c[li], y = this.y(v);
     if (y > 0 && y < L.mainH) {
       const col = b.c[li] >= b.o[li] ? this.th.up : this.th.down;
-      this.hLine(y, col, [1, 3], 0, pw);
-      c.fillStyle = col; c.fillRect(pw, y - 9, this.axisW, 18);
-      c.fillStyle = '#fff'; c.fillText(v.toFixed(this.digits), pw + 6, y + 4);
+      this.hLine(y, col, [1, 2], 0, pw);
+      this.pill(pw + 1, y - 10, this.axisW - 3, 20, col);
+      c.fillStyle = '#fff'; c.fillText(v.toFixed(this.digits), mid, y + 4);
     }
+    c.textAlign = 'left';
   }
 
   drawTimeAxis(i0, i1) {
     const c = this.ctx, top = this.H - this.timeH, pw = this.plotW();
     c.fillStyle = this.th.axisBg; c.fillRect(0, top, this.W, this.timeH);
-    c.strokeStyle = this.th.border; c.beginPath(); c.moveTo(0, top + 0.5); c.lineTo(this.W, top + 0.5); c.stroke();
-    c.fillStyle = this.th.text; c.font = '11px system-ui'; c.textAlign = 'center';
+    c.fillStyle = this.th.border; c.fillRect(0, this.sn(top), this.W, this.hair()); c.fillRect(this.sn(pw), top, this.hair(), this.timeH);
+    c.textAlign = 'center';
     for (const tk of this.timeTicks(i0, i1)) {
       const x = this.x(tk.i); if (x < 20 || x > pw - 20) continue;
-      c.fillText(this.fmtTick(this.bars.t[tk.i] - this.offsetMs, tk.step), x, top + 16);
+      const txt = this.fmtTick(this.bars.t[tk.i] - this.offsetMs, tk.step), tag = tk.step < 1440 && !txt.includes(':');
+      c.font = (tag ? '600 ' : '') + '12px ' + FONT;       // Tageswechsel hervorheben
+      c.fillStyle = tag ? this.th.textStrong : this.th.text;
+      c.fillText(txt, x, top + 18);
     }
     c.textAlign = 'left';
   }
@@ -632,48 +752,54 @@ class Chart {
 
   drawCrosshair() {
     const m = this.mouse;
-    if (!m || this.drag && this.drag.mode !== 'measure') return;
-    const c = this.ctx, pw = this.plotW(), L = this.L;
+    if (!m || this.drag && !['measure', 'cross', 'ext'].includes(this.drag.mode)) return;
+    const c = this.ctx, pw = this.plotW(), L = this.L, w = this.hair();
     if (m.x > pw || m.y > this.H - this.timeH) return;
-    const i = this.idxAtX(m.x), x = Math.round(this.x(i)) + 0.5;
-    c.save(); c.strokeStyle = this.th.cross; c.setLineDash([4, 4]); c.lineWidth = 1;
-    c.beginPath(); c.moveTo(x, 0); c.lineTo(x, this.H - this.timeH); c.moveTo(0, Math.round(m.y) + 0.5); c.lineTo(pw, Math.round(m.y) + 0.5); c.stroke();
+    const i = this.idxAtX(m.x), x = this.sn(this.x(i)) + w / 2, y = this.sn(m.y) + w / 2;
+    c.save(); c.strokeStyle = this.th.cross; c.setLineDash([4, 4]); c.lineWidth = w;
+    c.beginPath(); c.moveTo(x, 0); c.lineTo(x, this.H - this.timeH); c.moveTo(0, y); c.lineTo(pw, y); c.stroke();
     c.restore();
-    c.font = '11px system-ui';
+    c.font = '12px ' + FONT; c.textAlign = 'center';
     let label;
     if (m.y < L.mainH) label = this.priceAtY(m.y).toFixed(this.digits);
     else if (this.subY) { const s = this.subY; label = (s.hi - (m.y - s.top) / s.h * (s.hi - s.lo)).toFixed(2); }
-    if (label) { c.fillStyle = '#334155'; c.fillRect(pw, m.y - 9, this.axisW, 18); c.fillStyle = '#fff'; c.fillText(label, pw + 6, m.y + 4); }
+    if (label) { this.pill(pw + 1, m.y - 10, this.axisW - 3, 20, this.th.tag); c.fillStyle = '#fff'; c.fillText(label, pw + this.axisW / 2, m.y + 4); }
     if (i >= 0 && i < this.bars.n) {
-      const txt = fmtDate(this.bars.t[i] - this.offsetMs, true), w = c.measureText(txt).width + 12;
-      c.fillStyle = '#334155'; c.fillRect(x - w / 2, this.H - this.timeH + 1, w, this.timeH - 2);
-      c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, this.H - this.timeH + 16); c.textAlign = 'left';
+      const t = this.bars.t[i] - this.offsetMs, tag = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][new Date(t).getUTCDay()];
+      const txt = tag + ' ' + fmtDate(t, this.bars.tf < 1440), tw = c.measureText(txt).width + 16, cx = Math.max(tw / 2, Math.min(pw - tw / 2, x));
+      this.pill(cx - tw / 2, this.H - this.timeH + 2, tw, this.timeH - 5, this.th.tag);
+      c.fillStyle = '#fff'; c.fillText(txt, cx, this.H - this.timeH + 18);
     }
+    c.textAlign = 'left';
   }
 
   drawLegend() {
-    const c = this.ctx, b = this.bars, i = this.hoverIndex(), d = this.digits;
-    c.font = '12px system-ui';
-    let x = 10, y = 18;
-    const put = (txt, col) => { c.fillStyle = col; c.fillText(txt, x, y); x += c.measureText(txt).width + 10; };
-    put(this.title, this.th.textStrong);
-    const col = b.c[i] >= b.o[i] ? this.th.up : this.th.down;
-    put(`O ${b.o[i].toFixed(d)}  H ${b.h[i].toFixed(d)}  L ${b.l[i].toFixed(d)}  C ${b.c[i].toFixed(d)}`, col);
-    put(`${((b.h[i] - b.l[i]) / this.pip).toFixed(1)} Pips`, this.th.text);
-    x = 10; y = 36;
+    const c = this.ctx, b = this.bars, i = this.hoverIndex(), d = this.digits, th = this.th, max = this.plotW() - 8;
+    let x = 12, y = 24;
+    const put = (txt, col, gap = 8) => {
+      const w = c.measureText(txt).width;
+      if (x > 12 && x + w > max) { x = 12; y += 19; }
+      c.fillStyle = col; c.fillText(txt, x, y); x += w + gap;
+    };
+    c.font = '600 15px ' + FONT;
+    put(this.title, th.textStrong, 12);
+    c.font = '13px ' + FONT;
+    const col = b.c[i] >= b.o[i] ? th.up : th.down, prev = i > 0 ? b.c[i - 1] : b.o[i], df = b.c[i] - prev, pl = df >= 0 ? '+' : '−';
+    for (const [k, v] of [['O', b.o], ['H', b.h], ['L', b.l], ['C', b.c]]) { put(k, th.text, 3); put(v[i].toFixed(d), col); }
+    put(`${pl}${Math.abs(df).toFixed(d)} (${pl}${Math.abs(df / prev * 100).toFixed(2)} %)`, col);
     for (const p of this.ov.plots) {
       if (p.pane !== 'main') continue;
       const v = p.data[i];
-      put(`${p.name} ${v === v ? v.toFixed(d) : '–'}`, p.color);
-      if (x > this.plotW() - 150) { x = 10; y += 16; }
+      x = 12; y += 20;
+      put(p.name, th.text, 6); put(v === v ? v.toFixed(d) : '–', p.color);
     }
     const t = this.ov.trades.find(t => i >= t.entryIdx && i <= t.exitIdx && t.exitIdx <= this.last());
     if (t) {
-      x = 10; y += 18;
-      put(`Trade #${t.id} ${t.dir > 0 ? 'Long' : 'Short'} ${t.lots} Lot · ${t.pips >= 0 ? '+' : ''}${t.pips.toFixed(1)} Pips · ${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)} $ · ${t.reason}${t.comment ? ' · ' + t.comment : ''}`, t.pnl >= 0 ? this.th.win : this.th.loss);
+      x = 12; y += 20;
+      put(`Trade #${t.id} ${t.dir > 0 ? 'Long' : 'Short'} ${t.lots} Lot · ${t.pips >= 0 ? '+' : ''}${t.pips.toFixed(1)} Pips · ${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)} $ · ${t.reason}${t.comment ? ' · ' + t.comment : ''}`, t.pnl >= 0 ? th.win : th.loss);
     }
     if (this.L.subH) {
-      x = 10; y = this.L.subTop + 16;
+      x = 12; y = this.L.subTop + 18;
       for (const p of this.ov.plots) {
         if (p.pane !== 'sub') continue;
         const v = p.data[i];
@@ -690,7 +816,7 @@ function drawLineChart(canvas, values, opts = {}) {
   const c = canvas.getContext('2d');
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.fillStyle = COLORS.bg; c.fillRect(0, 0, W, H);
-  if (values.length < 2) { c.fillStyle = COLORS.text; c.font = '12px system-ui'; c.fillText('Noch keine Trades', 10, 20); return; }
+  if (values.length < 2) { c.fillStyle = COLORS.text; c.font = '12px ' + FONT; c.fillText('Noch keine Trades', 10, 20); return; }
   let lo = Math.min(...values), hi = Math.max(...values);
   if (opts.base != null) { lo = Math.min(lo, opts.base); hi = Math.max(hi, opts.base); }
   if (hi === lo) hi = lo + 1;
@@ -707,7 +833,7 @@ function drawLineChart(canvas, values, opts = {}) {
   for (let i = 1; i < values.length; i++) c.lineTo(X(i), Y(values[i]));
   c.strokeStyle = col; c.lineWidth = 1.5; c.stroke();
   c.lineTo(X(values.length - 1), H); c.lineTo(X(0), H); c.closePath(); c.fillStyle = g; c.fill();
-  c.fillStyle = COLORS.text; c.font = '11px system-ui';
+  c.fillStyle = COLORS.text; c.font = '11px ' + FONT;
   c.fillText(hi.toFixed(0), W - padR + 6, padT + 8); c.fillText(lo.toFixed(0), W - padR + 6, H - padB);
   c.fillStyle = col; c.fillText(last.toFixed(0), W - padR + 6, Y(last) + 4);
 }
