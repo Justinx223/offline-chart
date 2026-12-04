@@ -461,13 +461,33 @@ const RP = {
     const el = $('offline');
     if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
     try { await navigator.serviceWorker.register('sw.js'); } catch { el.textContent = '⚠ Offline nicht möglich'; return; }
-    const files = ['daten/index.js', ...(window.OFFLINE_INDEX || []).map(e => 'daten/' + e.symbol + '.js')];
     const cache = await caches.open('replay-daten');
-    const missing = [];
-    for (const f of files) if (!(await cache.match(f))) missing.push(f);
-    for (let k = 0; k < missing.length; k++) {
-      el.textContent = `⏳ Offline speichern ${k + 1}/${missing.length}…`;
-      try { await cache.add(missing[k]); } catch { el.textContent = '⚠ Speichern fehlgeschlagen – online neu laden'; return; }
+    if (!(await cache.match('daten/index.js'))) await cache.add('daten/index.js').catch(() => null);
+    // Fehlende oder veraltete Kursdateien holen. Alte Daten bleiben gespeichert, bis die neuen komplett da sind.
+    const todo = [];
+    for (const e of window.OFFLINE_INDEX || []) {
+      const f = 'daten/' + e.symbol + '.js', alt = await cache.match(f);
+      const kopf = alt ? await (await alt.blob()).slice(0, 300).text() : '';
+      if (!kopf.includes('"bis": "' + e.bis + '"')) todo.push({ f, alt: !!alt, bis: e.bis });
+    }
+    let neu = false;
+    for (let k = 0; k < todo.length; k++) {
+      const { f, alt, bis } = todo[k];
+      el.textContent = (alt ? '⏳ Neue Kurse laden ' : '⏳ Offline speichern ') + `${k + 1}/${todo.length}…`;
+      try {
+        const resp = await fetch(f + '?neu=' + encodeURIComponent(bis));   // "neu" = am Speicher vorbei direkt aus dem Netz
+        if (!resp.ok) throw new Error(resp.status);
+        await cache.put(f, resp);
+        if (alt) neu = true;
+      } catch {
+        if (!alt) { el.textContent = '⚠ Speichern fehlgeschlagen – online neu laden'; return; }
+      }
+    }
+    if (neu) {
+      el.textContent = '🔄 Neue Kurse da – hier tippen';
+      el.style.cursor = 'pointer';
+      el.onclick = () => location.reload();
+      return;
     }
     el.textContent = '✓ Offline bereit';
     el.classList.add('ok');

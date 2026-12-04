@@ -1,6 +1,6 @@
 // Service Worker: speichert App und Kursdaten, damit der Chart auf dem iPad auch ohne Internet läuft.
 // Bei Änderungen an der App die Versionsnummer erhöhen, dann holt sich das iPad die neue Version.
-const VERSION = 'replay-app-202612042345';
+const VERSION = 'replay-app-202612042347';
 const SHELL = [
   './', 'index.html', 'Replay.html', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -8,7 +8,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => Promise.all(SHELL.map(f => c.add(f).catch(() => null)))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => Promise.all(SHELL.map(f => c.add(new Request(f, { cache: 'reload' })).catch(() => null)))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -24,6 +24,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   const url = new URL(req.url);
+  if (url.searchParams.has('neu')) return;   // neue Kursdaten immer direkt aus dem Netz
   // Symbol-Liste: zuerst aus dem Netz (damit neue Symbole sofort da sind), offline aus dem Speicher
   if (url.pathname.endsWith('/daten/index.js')) {
     e.respondWith(fetch(req).then(resp => {
