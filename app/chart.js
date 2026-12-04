@@ -76,7 +76,7 @@ class Chart {
     th.border = th.light ? '#e0e3eb' : '#2a2e39';
     th.cross = th.light ? '#9598a1' : '#787b86';
     th.tag = th.light ? '#131722' : '#363a45';
-    if (mid) { th.text = '#dadada'; th.textStrong = '#111111'; th.border = '#b9b9b9'; th.cross = '#ececec'; th.tag = '#2b2b2b'; }
+    if (mid) { th.text = '#d2d2d2'; th.textStrong = '#101010'; th.border = 'rgba(255,255,255,.34)'; th.cross = '#ececec'; th.tag = '#2b2b2b'; }
     th.price = lumOf(th.up) > 0.85 && lum < 0.8 ? th.up : null;      // weiße Kerzen: Kursschild immer weiß
     if (!t.grid) th.grid = th.light ? '#f0f3fa' : '#1e222d';
     this.th = th;
@@ -416,6 +416,7 @@ class Chart {
     c.beginPath(); c.rect(0, 0, pw, L.mainH); c.clip();
     this.drawBg(i0, i1);
     this.drawGrid(i0, i1);
+    this.shade(0, 0, pw, L.mainH);
     this.drawBoxes(i0, i1);
     this.drawTradeZones(i0, i1);
     this.drawCandles(i0, i1);
@@ -497,6 +498,17 @@ class Chart {
     const raw = range / target, p = Math.pow(10, Math.floor(Math.log10(raw)));
     for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p;
     return 10 * p;
+  }
+
+  // sanfter Verlauf über dem Hintergrund (oben etwas heller, unten etwas dunkler)
+  shade(x, y, w, h) {
+    if (!this.th.shade) return;
+    if (this.shadeH !== this.H) {
+      const g = this.shadeG = this.base.createLinearGradient(0, 0, 0, this.H);
+      g.addColorStop(0, 'rgba(255,255,255,.07)'); g.addColorStop(.45, 'rgba(255,255,255,0)'); g.addColorStop(.451, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.13)');
+      this.shadeH = this.H;
+    }
+    this.ctx.fillStyle = this.shadeG; this.ctx.fillRect(x, y, w, h);
   }
 
   drawGrid(i0, i1) {
@@ -742,7 +754,7 @@ class Chart {
 
   drawPriceAxis() {
     const c = this.ctx, L = this.L, pw = this.plotW(), mid = pw + this.axisW / 2;
-    c.fillStyle = this.th.axisBg; c.fillRect(pw, 0, this.axisW, L.mainH);
+    c.fillStyle = this.th.axisBg; c.fillRect(pw, 0, this.axisW, L.mainH); this.shade(pw, 0, this.axisW, L.mainH);
     c.fillStyle = this.th.border; c.fillRect(this.sn(pw), 0, this.hair(), this.H);
     c.fillStyle = this.th.text; c.font = '12px ' + FONT; c.textAlign = 'center';
     const step = this.niceStep(this.yMax - this.yMin, Math.max(2, L.mainH / 55));
@@ -769,7 +781,7 @@ class Chart {
 
   drawTimeAxis(i0, i1) {
     const c = this.ctx, top = this.H - this.timeH, pw = this.plotW();
-    c.fillStyle = this.th.axisBg; c.fillRect(0, top, this.W, this.timeH);
+    c.fillStyle = this.th.axisBg; c.fillRect(0, top, this.W, this.timeH); this.shade(0, top, this.W, this.timeH);
     c.fillStyle = this.th.border; c.fillRect(0, this.sn(top), this.W, this.hair()); c.fillRect(this.sn(pw), top, this.hair(), this.timeH);
     c.textAlign = 'center';
     for (const tk of this.timeTicks(i0, i1)) {
@@ -828,7 +840,7 @@ class Chart {
       if (x > 12 && x + w + (mit ? c.measureText(mit).width + gap : 0) > max) { x = 12; y += 19; }
       c.fillStyle = col; c.fillText(txt, x, y); x += w + gap;
     };
-    c.font = '600 15px ' + FONT;
+    c.font = '500 15px ' + FONT;
     put(this.title, th.textStrong, 12);
     if (this.plotW() < 480 && !this.mouse) return;
     c.font = '13px ' + FONT;

@@ -46,17 +46,18 @@ const ICONS = {
   caret: '<path d="M8 4l8 8-8 8"/>',
 };
 const COLOR_PRESETS = [
-  { name: 'TradingView', c: { bg: '#808080', grid: '#7a7a7a', gridOn: true, up: '#ffffff', down: '#000000', wickUp: '#ffffff', wickDown: '#000000', e1: '#4caf50', e2: '#ffd54f', sar: '#d0d0d0' } },
+  { name: 'TradingView', c: { bg: '#808080', grid: '#7b7b7b', gridOn: true, up: '#ffffff', down: '#000000', wickUp: '#ffffff', wickDown: '#000000', e1: '#43b649', e2: '#f0cf6a', sar: '#c4c4c4' } },
   { name: 'Dunkel', c: { bg: '#131722', grid: '#1e222d', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#2962ff', e2: '#ff9800', sar: '#b2b5be' } },
   { name: 'Hell', c: { bg: '#ffffff', grid: '#f0f3fa', gridOn: true, up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', e1: '#2962ff', e2: '#ff9800', sar: '#6a6d78' } },
   { name: 'Schwarz', c: { bg: '#000000', grid: '#161616', gridOn: true, up: '#00c853', down: '#ff1744', wickUp: '#00c853', wickDown: '#ff1744', e1: '#00e5ff', e2: '#ffab00', sar: '#e0e0e0' } },
   { name: 'Grau', c: { bg: '#ffffff', grid: '#eeeeee', gridOn: true, up: '#b0b0b0', down: '#262626', wickUp: '#262626', wickDown: '#262626', e1: '#16a34a', e2: '#dc2626', sar: '#2563eb' } },
   { name: 'Blau/Orange', c: { bg: '#131722', grid: '#1e2230', gridOn: true, up: '#2962ff', down: '#ff9800', wickUp: '#2962ff', wickDown: '#ff9800', e1: '#26c6da', e2: '#ec407a', sar: '#ffee58' } },
 ];
-const LOOK = 3;      // höhere Zahl = neues Standard-Aussehen einmal für alle übernehmen
+const LOOK = 4;      // höhere Zahl = neues Standard-Aussehen einmal für alle übernehmen
+const TOUCH = matchMedia('(pointer: coarse)');
 const PHONE = matchMedia('(max-width: 700px), (max-height: 500px)');
 const TF_LABEL = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1T' };
-const SYMBOLS = { XAUUSD: ['Gold / US-Dollar', 'Au', '#c99a2e'], EURUSD: ['Euro / US-Dollar', '€', '#2962ff'], US100: ['Nasdaq 100', '100', '#0c8f7a'] };
+const SYMBOLS = { XAUUSD: ['Gold / US-Dollar', '<svg viewBox="0 0 24 24"><path d="M8.6 5h6.8l1.5 5.2H7.1zM3.4 12.6h6.5l1.4 5.4H1.9zM14.1 12.6h6.5l1.5 5.4h-9.4z"/></svg>', '#d69a08'], EURUSD: ['Euro / US-Dollar', '€', '#2962ff'], US100: ['Nasdaq 100', '100', '#0c8f7a'] };
 const RANGES = [['1T', 1, 'M5'], ['5T', 7, 'M15'], ['1M', 30, 'H1'], ['3M', 91, 'H4'], ['6M', 182, 'D1'], ['1J', 365, 'D1']];
 const coin = s => { const [, k, c] = SYMBOLS[s] || ['', s[0], '#5d6b7e']; return `<span class="coin" style="background:${c}">${k}</span>`; };
 const svg = name => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
@@ -69,6 +70,7 @@ const RP = {
   init() {
     $('nojs').style.display = 'none';   // JavaScript läuft -> Hinweis ausblenden
     this.chart = new Chart($('chart'));
+    if (PHONE.matches) this.chart.barW = 6;
     this.tools = new DrawingTools(this.chart);
     this.chart.onClick = (i, price, e) => this.chartClick(i, price, e);
     this.tools.onChange = items => store.set('draw.' + this.ds.symbol, items);
@@ -204,7 +206,10 @@ const RP = {
       T.changed();
     };
     const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
-    const label = txt => { const l = el('div', 'lab', `<span>${txt}</span>`); box.appendChild(l); return l; };
+    const tabs = [];
+    let pane = null;
+    const tab = name => { pane = el('div', 'pane'); tabs.push([name, pane]); };
+    const label = txt => { const l = el('div', 'lab', `<span>${txt}</span>`); pane.appendChild(l); return l; };
     const colors = (title, key, cur) => {
       label(title);
       const row = el('div', 'sws'), mark = v => { for (const b of row.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === v); };
@@ -217,7 +222,7 @@ const RP = {
       const inp = el('input'); inp.type = 'color'; inp.value = cur;
       inp.oninput = () => { set(key, inp.value); mark(inp.value); };
       own.appendChild(inp); row.appendChild(own);
-      box.appendChild(row); mark(cur);
+      pane.appendChild(row); mark(cur);
     };
     const seg = (title, key, opts, cur) => {
       label(title);
@@ -227,37 +232,58 @@ const RP = {
         b.onclick = () => { set(key, v); for (const x of row.children) x.classList.toggle('on', x === b); };
         row.appendChild(b);
       }
-      box.appendChild(row);
+      pane.appendChild(row);
     };
     const line = (w, st) => `<i style="border-top:${w}px ${st}"></i>`;
     const widths = [1, 2, 3, 4].map(w => [w, line(w, 'solid')]), styles = ['solid', 'dashed', 'dotted'].map(s => [s, line(2, s)]);
     const pos = d.type === 'long' || d.type === 'short', rect = d.type === 'rect', text = d.type === 'text';
 
-    box.innerHTML = '';
-    box.appendChild(el('h3', '', DRAW_TOOLS[d.type].name));
+    if (!pos && !text) {
+      tab(rect ? 'Block' : 'Linie');
+      colors('Farbe', 'color', d.color);
+      if (rect) {
+        const l = label('Rand anzeigen'), c = el('input'); c.type = 'checkbox'; c.checked = d.border !== false; c.title = 'Rand anzeigen';
+        c.onchange = () => set('border', c.checked);
+        l.appendChild(c); l.classList.add('big');
+        tab('Rand');
+        colors('Farbe', 'borderColor', d.borderColor || d.color);
+      }
+      const main = pane, duo = el('div', 'duo');      // Stärke und Art nebeneinander
+      const half = fn => { pane = el('div'); fn(); duo.appendChild(pane); pane = main; };
+      if (d.type !== 'fib') half(() => seg('Stärke', 'width', widths, d.width));
+      if (!['fib', 'brush'].includes(d.type)) half(() => seg('Art', 'style', styles, d.style));
+      main.appendChild(duo);
+    }
     if (!pos && !['fib', 'brush'].includes(d.type)) {
-      const inp = el('input'); inp.type = 'text'; inp.value = d.text || ''; inp.placeholder = 'Text eingeben'; inp.maxLength = 80;
+      tab('Text');
+      label('Text');
+      const inp = el('input'); inp.type = 'text'; inp.value = d.text || ''; inp.placeholder = 'Text eingeben'; inp.title = 'Text'; inp.maxLength = 80;
       inp.oninput = () => set('text', inp.value);
       inp.onkeydown = e => { if (e.key === 'Enter') this.closePops(); };
-      box.appendChild(inp);
+      pane.appendChild(inp);
       colors('Textfarbe', text ? 'color' : 'textColor', text ? d.color : d.textColor || d.color);
+      if (text) seg('Größe', 'width', [[1, 'S'], [2, 'M'], [4, 'L'], [7, 'XL']], d.width);
     }
-    if (text) seg('Größe', 'width', [[1, 'S'], [2, 'M'], [4, 'L'], [7, 'XL']], d.width);
-    if (!pos && !text) {
-      colors(rect ? 'Farbe vom Block' : 'Farbe', 'color', d.color);
-      if (rect) {
-        const l = label('Rand'), c = el('input'); c.type = 'checkbox'; c.checked = d.border !== false; c.title = 'Rand anzeigen';
-        c.onchange = () => set('border', c.checked);
-        l.appendChild(c);
-        colors('Randfarbe', 'borderColor', d.borderColor || d.color);
-      }
-      if (d.type !== 'fib') seg(rect ? 'Randstärke' : 'Stärke', 'width', widths, d.width);
-      if (!['fib', 'brush'].includes(d.type)) seg(rect ? 'Randart' : 'Linienart', 'style', styles, d.style);
+
+    box.innerHTML = '';
+    box.appendChild(el('h3', '', DRAW_TOOLS[d.type].name));
+    const body = el('div', 'panes');
+    if (tabs.length > 1) {
+      const bar = el('div', 'seg tabs');
+      const show = k => tabs.forEach(([, q], j) => { q.classList.toggle('off', j !== k); bar.children[j].classList.toggle('on', j === k); });
+      tabs.forEach(([name], k) => { const b = el('button', '', name); b.onclick = () => show(k); bar.appendChild(b); });
+      show(0);
+      box.appendChild(bar);
     }
+    for (const [, q] of tabs) body.appendChild(q);
+    box.appendChild(body);
     const acts = el('div', 'acts'), del = el('button', 'del', svg('trash') + 'Löschen'), ok = el('button', '', 'Fertig');
     del.onclick = () => { this.closePops(); T.remove(d); };
     ok.onclick = () => this.closePops();
     acts.append(del, ok); box.appendChild(acts);
+    // der zweite Tipp darf nicht schon im frisch geöffneten Menü landen
+    box.style.pointerEvents = 'none';
+    setTimeout(() => { box.style.pointerEvents = ''; }, 350);
     this.openPop(box, null);
   },
 
@@ -308,8 +334,8 @@ const RP = {
   indicators() {
     const b = this.bars, s = this.ind, plots = [];
     const get = (key, fn) => { const k = this.tfName + key; if (!this.cache.has(k)) this.cache.set(k, fn()); return this.cache.get(k); };
-    if (s.e1on) plots.push({ data: get('e' + s.e1len, () => ta.ema(b.c, s.e1len)), name: 'EMA ' + s.e1len, color: this.colors.e1, style: 'line', pane: 'main', width: 1.6 });
-    if (s.e2on) plots.push({ data: get('e' + s.e2len, () => ta.ema(b.c, s.e2len)), name: 'EMA ' + s.e2len, color: this.colors.e2, style: 'line', pane: 'main', width: 1.6 });
+    if (s.e1on) plots.push({ data: get('e' + s.e1len, () => ta.ema(b.c, s.e1len)), name: 'EMA ' + s.e1len, color: this.colors.e1, style: 'line', pane: 'main', width: 1.3 });
+    if (s.e2on) plots.push({ data: get('e' + s.e2len, () => ta.ema(b.c, s.e2len)), name: 'EMA ' + s.e2len, color: this.colors.e2, style: 'line', pane: 'main', width: 1.3 });
     if (s.sarOn) plots.push({ data: get('sar', () => ta.sar(b.h, b.l, b.c, 0.02, 0.02, 0.2)), name: 'SAR', color: this.colors.sar, style: 'dots', pane: 'main', width: 1 });
     return plots;
   },
@@ -567,10 +593,14 @@ const RP = {
     $('btnInd').onclick = () => this.openPop($('popInd'), $('btnInd'));
     // Antippen außerhalb schließt offene Menüs (der Knopf selbst schaltet um)
     document.addEventListener('pointerdown', e => {
+      if (e.target.closest('#entry')) return;
+      const act = document.activeElement;
+      if (act && act.tagName === 'INPUT' && act !== e.target) act.blur();      // Tastatur schließen
       const own = this.popBtn && (this.popBtn.closest('.tool') || this.popBtn);
       if (!e.target.closest('.pop') && !(own && own.contains(e.target))) this.closePops();
     }, true);
-    window.addEventListener('resize', () => { if (document.activeElement.tagName !== 'INPUT') this.closePops(); });
+    let lastW = innerWidth;      // nur Drehen / Fensterbreite zählt, nicht die Tastatur
+    window.addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidth; this.closePops(); } });
     $('gotoDate').onclick = () => { try { $('gotoDate').showPicker(); } catch { /* öffnet sich von selbst */ } };
     $('btnEnd').onclick = () => this.chart.goToEnd();
     $('gotoDate').onchange = e => {
@@ -598,10 +628,8 @@ const RP = {
     $('dkDraw').onclick = () => this.drawMenu();
     $('dkInd').onclick = () => this.openPop($('popInd'), $('dkInd'));
     $('dkMore').onclick = () => this.moreMenu();
-    // Tastatur auf dem Handy: Menü darüber schieben
-    if (window.visualViewport) visualViewport.addEventListener('resize', () => {
-      document.documentElement.style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px');
-    });
+    this.bindEntry();
+    this.bindSheets();
     $('rpBuy').onclick = () => this.orderNow(1);
     $('rpSell').onclick = () => this.orderNow(-1);
     $('rpClose').onclick = () => this.closeNow();
@@ -642,10 +670,80 @@ const RP = {
     });
   },
 
+  // Tippen auf ein Feld öffnet am Handy/iPad eine Eingabezeile ganz oben. So muss Safari die Seite für die
+  // Tastatur nicht hochschieben (sie blieb danach manchmal verschoben hängen).
+  bindEntry() {
+    const box = $('entry'), inp = $('entryIn'), vv = window.visualViewport;
+    const SEL = 'input[type=text], input[type=number]';
+    let target = null;
+    const home = () => {
+      if (target) return;
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = document.body.scrollTop = 0;
+    };
+    const find = e => {
+      if (!TOUCH.matches || !e.target.closest || e.target.closest('#entry')) return null;
+      const l = e.target.closest('label');
+      return e.target.matches(SEL) ? e.target : l && l.querySelector(SEL);
+    };
+    const close = () => {
+      if (!target) return;
+      const t = target; target = null;
+      box.classList.remove('show');
+      t.dispatchEvent(new Event('change', { bubbles: true }));
+      for (const ms of [0, 150, 450]) setTimeout(home, ms);
+    };
+    document.addEventListener('pointerdown', e => { const f = find(e); if (f) f.readOnly = true; }, true);
+    document.addEventListener('click', e => {
+      const f = find(e);
+      if (!f) return;
+      e.preventDefault();
+      f.readOnly = true; f.blur(); target = f;
+      const l = f.closest('label');
+      $('entryLab').textContent = l ? l.textContent.trim() : f.title || '';
+      inp.value = f.type === 'number' ? f.value.replace('.', ',') : f.value;
+      inp.inputMode = f.inputMode || 'text'; inp.maxLength = f.maxLength > 0 ? f.maxLength : 80;
+      box.classList.add('show');
+      inp.focus({ preventScroll: true });
+      inp.setSelectionRange(0, inp.value.length);
+    }, true);
+    inp.oninput = () => {
+      if (!target) return;
+      target.value = target.type === 'number' ? inp.value.replace(',', '.') : inp.value;
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') inp.blur(); };
+    inp.onblur = close;
+    $('entryOk').onclick = () => inp.blur();
+    if (vv) for (const ev of ['scroll', 'resize']) vv.addEventListener(ev, () => {
+      box.style.transform = `translateY(${Math.max(0, vv.offsetTop)}px)`;
+      if (!target && vv.offsetTop > 0) home();
+    });
+    window.addEventListener('scroll', home);
+    document.addEventListener('gesturestart', e => e.preventDefault());      // Seite selbst nie zoomen
+  },
+
+  // Menüs am Handy nach unten wegwischen
+  bindSheets() {
+    for (const s of document.querySelectorAll('.pop')) {
+      let y0 = null, dy = 0;
+      s.addEventListener('touchstart', e => { y0 = PHONE.matches && s.scrollTop <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+      s.addEventListener('touchmove', e => {
+        if (y0 == null) return;
+        dy = e.touches[0].clientY - y0;
+        if (dy <= 0) { if (dy < -6) y0 = null; s.style.transform = ''; return; }
+        if (e.cancelable) e.preventDefault();
+        s.style.transform = `translateY(${dy}px)`;
+      }, { passive: false });
+      const end = () => { s.style.transform = ''; if (y0 != null && dy > 70) this.closePops(); y0 = null; };
+      s.addEventListener('touchend', end); s.addEventListener('touchcancel', end);
+    }
+  },
+
   // ---------- Farben ----------
   applyColors() {
     const c = this.colors;
-    this.chart.setTheme({ bg: c.bg, grid: c.grid, gridOn: c.gridOn, up: c.up, down: c.down, wickUp: c.wickUp, wickDown: c.wickDown });
+    this.chart.setTheme({ bg: c.bg, grid: c.grid, gridOn: c.gridOn, up: c.up, down: c.down, wickUp: c.wickUp, wickDown: c.wickDown, shade: true });
     $('chartBox').style.background = c.bg;
     // Leisten und Menüs passen sich dem Chart-Hintergrund an
     const root = document.documentElement;
